@@ -383,6 +383,11 @@ class VoiceAlertEngine(context: Context) : TextToSpeech.OnInitListener {
         announcedTunnelDirection = null
     }
 
+    /** 清除單一測速點的播報記憶，下次接近會重新完整提醒（TASK-CURVE-03／VOICE-01）。 */
+    fun forgetCamera(cameraId: String) {
+        cameraAlertTracker.forget(cameraId)
+    }
+
     fun resetMemory() {
         cameraAlertTracker.clear()
         announcedEventStages.clear()

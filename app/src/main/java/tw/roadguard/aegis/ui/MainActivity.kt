@@ -1104,7 +1104,7 @@ class MainActivity : AppCompatActivity() {
         g3.addView(divider(), lp(MATCH, 1))
         g3.addView(actionRow(
             if (s?.isSimulating == true) "🛣️ 切換／停止模擬試駕" else "🛣️ 模擬試駕（7 條實境路線）",
-            "選擇台中環中路、五楊高架、西濱區間、北宜、雪隧或國道警車出沒實測"
+            "選擇台中環中路、五楊高架、西濱區間、北宜、雪隧或國道警察駐點實測"
         ) {
             showSimulationPickerDialog()
         })

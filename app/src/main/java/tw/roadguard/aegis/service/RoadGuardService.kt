@@ -31,7 +31,6 @@ import tw.roadguard.aegis.ads.AdRevenueManager
 import tw.roadguard.aegis.data.TaiwanOpenDataRepository
 import tw.roadguard.aegis.model.*
 import tw.roadguard.aegis.ui.MainActivity
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -202,10 +201,8 @@ class RoadGuardService : Service(), LocationListener {
     private var hasValidBearing: Boolean = false
     private var lastAccurateFixTime: Long = 0L
 
-    // 追蹤上一支接近中的測速桿，用於判斷「通過測速桿」播放叮咚解除音並防止回頭誤報
-    private var approachingCameraId: String? = null
-    private var approachingCameraMinDist: Double = Double.MAX_VALUE
-    private val passedCameraCooldownMap = ConcurrentHashMap<String, Long>()
+    // 測速點鎖定追蹤（TASK-CURVE-03）：鎖定後維持到確認通過才叮咚，彎道上不再中斷、不再「轉回來又提醒」
+    private val lockTracker = CameraLockTracker()
 
     // 追蹤雪山隧道進洞提醒是否已完成並進洞（進洞後不再顯示或播報車道建議）
     private var completedTunnelApproachDir: String? = null
@@ -447,9 +444,7 @@ class RoadGuardService : Service(), LocationListener {
         isSimulating = true
         hasValidBearing = true
         voiceEngine.resetMemory()
-        approachingCameraId = null
-        approachingCameraMinDist = Double.MAX_VALUE
-        passedCameraCooldownMap.clear()
+        lockTracker.reset()
         completedTunnelApproachDir = null
 
         when (simScenarioIndex) {
@@ -577,9 +572,7 @@ class RoadGuardService : Service(), LocationListener {
         }
         positionBeforeDemo = null
         voiceEngine.resetMemory()
-        passedCameraCooldownMap.clear()
-        approachingCameraId = null
-        approachingCameraMinDist = Double.MAX_VALUE
+        lockTracker.reset()
         completedTunnelApproachDir = null
         intervalTracker.reset()
         if (intervalTracker.restoreFromSnapshot(this)) mainHandler.post(intervalTick)
@@ -660,6 +653,13 @@ class RoadGuardService : Service(), LocationListener {
         recomputeRadarState(newLocation = true)
     }
 
+    /** 車輛目前位置相對於某支測速點的距離、夾角與直線車道延伸偏距。 */
+    private fun observeCamera(cam: SpeedCamera): CameraLockTracker.Observation {
+        val dist = GeoUtils.distanceMeters(currentLat, currentLng, cam.lat, cam.lng)
+        val rel = GeoUtils.angleDiff(currentBearingDeg.toDouble(), GeoUtils.bearingDeg(currentLat, currentLng, cam.lat, cam.lng))
+        return CameraLockTracker.Observation.straight(dist, rel)
+    }
+
     /**
      * 核心雙雷達運算：找出車頭前方最近的「測速照相」與「施工/封閉事件」並驅動語音與懸浮窗
      */
@@ -669,36 +669,39 @@ class RoadGuardService : Service(), LocationListener {
         val canAlert = isDrivingActive || isSimulating
         val insideHsuehshan = GeoUtils.isInsideHsuehshanTunnel(currentLat, currentLng)
 
-        // 清理過期的已通過測速桿冷卻紀錄 (65 秒後釋放)
-        passedCameraCooldownMap.entries.removeIf { now - it.value > 65_000L }
+        // 「不重複提醒」記憶到期（10 分鐘）時，同步清除該測速點的語音階段記憶
+        lockTracker.expireMemory(now).forEach { voiceEngine.forgetCamera(it) }
 
-        // 1. 檢查上一支正在接近中的測速桿是否已經「通過車身」(使用向量通過門閥判定)
-        if (approachingCameraId != null) {
-            val trackedCam = data.cameras.firstOrNull { it.id == approachingCameraId }
-            if (trackedCam != null) {
-                val curDist = GeoUtils.distanceMeters(currentLat, currentLng, trackedCam.lat, trackedCam.lng)
-                val curBearing = GeoUtils.bearingDeg(currentLat, currentLng, trackedCam.lat, trackedCam.lng)
-                val curRelAngle = GeoUtils.angleDiff(currentBearingDeg.toDouble(), curBearing)
-
-                val isHighSpeed = CameraAlertPolicy.isFreeway(trackedCam) || CameraAlertPolicy.isElevatedRoad(trackedCam)
-                val isPassed = CameraAlertPolicy.isCameraPassedByVector(
-                    currentDist = curDist,
-                    relAngleDeg = curRelAngle,
-                    minApproachedDist = approachingCameraMinDist,
-                    isFreewayOrElevated = isHighSpeed
-                )
-
-                if (isPassed) {
-                    if (canAlert) {
-                        voiceEngine.playCameraPassedChime()
-                    }
-                    passedCameraCooldownMap[trackedCam.id] = now
-                    approachingCameraId = null
-                    approachingCameraMinDist = Double.MAX_VALUE
-                }
-            } else {
-                approachingCameraId = null
-                approachingCameraMinDist = Double.MAX_VALUE
+        // 1. 更新已鎖定的測速點（TASK-CURVE-03）：鎖定後不再重算前向錐形與走廊，
+        //    只依「確認通過／偏離路線／近距離確認不在本車道／逾時」結束，只有確認通過才叮咚。
+        val headingReliable = isSimulating || (hasValidBearing && currentSpeedKmh >= CameraLockTracker.MOVING_SPEED_KMH)
+        for (lockedId in lockTracker.lockedIds()) {
+            // 目前測速點 id 是列序號（TASK-OSM-00 前），圖資更新後同一 id 可能換成別支，所以連座標一起比對
+            val lockedCam = lockTracker.lockOf(lockedId)?.camera?.takeIf { locked ->
+                (locked.type != CameraType.HOTSPOT || voiceEngine.isHotspotAlertEnabled) &&
+                    data.cameras.any { it.id == locked.id && it.lat == locked.lat && it.lng == locked.lng }
+            }
+            val obs = lockedCam?.let { observeCamera(it) }
+            val ended = lockTracker.update(
+                cameraId = lockedId,
+                observation = obs,
+                speedKmh = currentSpeedKmh,
+                isFreewayOrElevated = lockedCam != null && CameraLockTracker.isFreewayOrElevated(lockedCam),
+                corridorMeters = if (lockedCam != null && obs != null) CameraAlertPolicy.maxCrossTrackMeters(lockedCam, obs.distanceMeters) else 0.0,
+                headingReliable = headingReliable,
+                nowMs = now
+            )
+            if (ended?.reason == CameraLockTracker.EndReason.PASSED && canAlert) {
+                voiceEngine.playCameraPassedChime()
+            }
+        }
+        // 確認通過、且已離開 500 m 以上：清除語音階段記憶，下次經過會重新完整提醒
+        for (passedId in lockTracker.passedAwaitingStageForget()) {
+            val passedCam = data.cameras.firstOrNull { it.id == passedId }
+            val away = passedCam == null || GeoUtils.distanceMeters(currentLat, currentLng, passedCam.lat, passedCam.lng) > CameraLockTracker.STAGE_FORGET_DISTANCE
+            if (away) {
+                voiceEngine.forgetCamera(passedId)
+                lockTracker.markStagesForgotten(passedId)
             }
         }
 
@@ -719,12 +722,14 @@ class RoadGuardService : Service(), LocationListener {
                 }
             }
             if (cam.type == CameraType.HOTSPOT && !voiceEngine.isHotspotAlertEnabled) continue
-            if (passedCameraCooldownMap.containsKey(cam.id)) continue
+            val isLockedCam = lockTracker.isLocked(cam.id)
 
             if (dLat > 0.035 || dLng > 0.035) continue
 
             val dist = GeoUtils.distanceMeters(currentLat, currentLng, cam.lat, cam.lng)
             if (dist > 3000.0) continue
+            // 剛結束鎖定（通過或解除）的測速點 10 分鐘內不重複提醒，除非迴轉再次接近
+            if (!isLockedCam && !lockTracker.canLock(cam.id, dist, now)) continue
 
             val targetBearing = GeoUtils.bearingDeg(currentLat, currentLng, cam.lat, cam.lng)
             val relAngle = GeoUtils.angleDiff(currentBearingDeg.toDouble(), targetBearing)
@@ -743,7 +748,7 @@ class RoadGuardService : Service(), LocationListener {
                 }
             }
             if (CameraAlertPolicy.excludeAtLowSpeed(cam, currentSpeedKmh, isSimulating,
-                    insideHsuehshan, approachingCameraId == cam.id, false)) {
+                    insideHsuehshan, isLockedCam, false)) {
                 continue
             }
 
@@ -752,14 +757,8 @@ class RoadGuardService : Service(), LocationListener {
                 if (!GeoUtils.isCameraDirectionCompatible(currentBearingDeg, cam.address, cam.directText)) {
                     continue
                 }
-                // (B) 前向錐形角度與橫向偏距走廊 (Cross-Track Corridor) 過濾，剔除隔壁平行道路
-                val maxConeAngle = when {
-                    dist <= 350.0 -> 35.0
-                    dist <= 750.0 -> 40.0
-                    else -> 45.0
-                }
-                val maxCrossTrack = CameraAlertPolicy.maxCrossTrackMeters(cam, dist)
-                if (relAngle > maxConeAngle || crossTrack > maxCrossTrack) {
+                // (B) 前向錐形角度與橫向偏距走廊 (Cross-Track Corridor) 過濾，剔除隔壁平行道路（只用於第一次鎖定）
+                if (!CameraLockTracker.inForwardCorridor(cam, dist, relAngle, crossTrack)) {
                     continue
                 }
             }
@@ -776,28 +775,18 @@ class RoadGuardService : Service(), LocationListener {
         val mapVisibleCamerasList = mapVisibleCams.take(75).map { it.first }
 
         // 依測速桿速限與目前車速決定有效鎖定半徑（避免市區 40km/h 測速桿在 1 公里外過早鎖定）
-        val nearestCam = candidateCameras.firstOrNull { sc ->
-            val maxLockRadius = CameraAlertPolicy.lockRadiusMeters(sc.camera, currentSpeedKmh)
-            sc.distanceMeters <= maxLockRadius
+        // 第一次鎖定才看錐形與走廊；已鎖定的測速點由 lockTracker 維持，不會因彎道暫時偏離而中斷
+        candidateCameras.firstOrNull { sc ->
+            !lockTracker.isLocked(sc.camera.id) &&
+                sc.distanceMeters <= CameraAlertPolicy.lockRadiusMeters(sc.camera, currentSpeedKmh)
+        }?.let { sc ->
+            lockTracker.lock(sc.camera, CameraLockTracker.Observation.straight(sc.distanceMeters, sc.relativeAngleDeg), now)
+        }
+        val nearestCam = lockTracker.primary()?.let {
+            ScoredCamera(it.camera, it.lastDistanceMeters, it.lastRelativeAngleDeg)
         }
 
-        // 若原本鎖定的測速桿已不在前方且曾接近至 <= 220m，觸發通過叮咚音並加入冷卻
-        if (canAlert && approachingCameraId != null) {
-            val stillSame = nearestCam?.camera?.id == approachingCameraId
-            if (!stillSame && approachingCameraMinDist <= 220.0) {
-                voiceEngine.playCameraPassedChime()
-                passedCameraCooldownMap[approachingCameraId!!] = now
-                approachingCameraId = null
-                approachingCameraMinDist = Double.MAX_VALUE
-            }
-        }
         if (canAlert && nearestCam != null) {
-            if (nearestCam.camera.id != approachingCameraId) {
-                approachingCameraId = nearestCam.camera.id
-                approachingCameraMinDist = nearestCam.distanceMeters
-            } else if (nearestCam.distanceMeters < approachingCameraMinDist) {
-                approachingCameraMinDist = nearestCam.distanceMeters
-            }
             voiceEngine.checkAndAnnounceCamera(nearestCam.camera, nearestCam.distanceMeters, currentSpeedKmh)
             val isCamOver = currentSpeedKmh > nearestCam.camera.speedLimit
             voiceEngine.checkAndPlayProximityBeep(nearestCam.distanceMeters, isCamOver, now)

@@ -233,4 +233,14 @@ class FloatingOverlayStateTest {
         assertTrue(drConfig.isDeadReckoning)
         assertEquals(0.75f, drConfig.progressFraction, 0.01f)
     }
+
+    @Test
+    fun policeSpotShowsPoliceSpotLabel() {
+        val cam = testCamera(CameraType.HOTSPOT, 110)
+        val snap = RadarSnapshot(speedKmh = 100, nearestCamera = ScoredCamera(cam, 700.0, 0.0), isOverspeed = false)
+        val config = OverlayStateEvaluator.evaluate(snap, null)
+        assertEquals("🚔 警察駐點", config.cameraTitleText)
+        val over = OverlayStateEvaluator.evaluate(snap.copy(speedKmh = 125, isOverspeed = true), null)
+        assertEquals("🚔 警察駐點 · 已超速", over.cameraTitleText)
+    }
 }

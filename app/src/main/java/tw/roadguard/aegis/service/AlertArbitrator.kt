@@ -67,9 +67,9 @@ object AlertArbitrator {
                 else -> AlertPriority.IDLE
             }
             val visualMsg = when {
-                isOverspeed && isHotspot -> "通話中視覺警示：⚠️ 警車出沒超速！"
+                isOverspeed && isHotspot -> "通話中視覺警示：⚠️ 警察駐點超速！"
                 isOverspeed -> "通話中視覺警示：⚠️ 已超速！"
-                hasCamera && isHotspot -> "通話中視覺警示：前方警車經常出沒點"
+                hasCamera && isHotspot -> "通話中視覺警示：前方警察駐點"
                 hasCamera -> "通話中視覺警示：前方有測速相機"
                 input.isIntervalEnd -> "通話中視覺警示：區間終點"
                 hasClosure -> "通話中視覺警示：道路封閉"
@@ -92,12 +92,12 @@ object AlertArbitrator {
             val dist = input.distanceToCameraMeters?.toInt() ?: 0
             val distText = if (dist > 0) "前方 ${dist} 公尺" else "前方"
             val speech = if (isHotspot) {
-                "警告！您已超速，${distText}有警車經常出沒點，速限 ${effectiveLimit}，請立即減速！"
+                "警告！您已超速，${distText}警察駐點，速限 ${effectiveLimit}，請立即減速！"
             } else {
                 "警告！您已超速，${distText}有測速照相，速限 ${effectiveLimit}，請立即減速！"
             }
             val disp = if (isHotspot) {
-                "⚠️ 警車常出沒！超速警示 (速限 $effectiveLimit)"
+                "⚠️ 警察駐點！超速警示 (速限 $effectiveLimit)"
             } else {
                 "⚠️ 超速警告！速限 $effectiveLimit km/h"
             }
@@ -150,12 +150,12 @@ object AlertArbitrator {
             val isHotspotCam = cam.type == CameraType.HOTSPOT
             val distMeters = (((input.distanceToCameraMeters ?: 300.0) / 50).toInt() * 50).coerceAtLeast(50)
             val speech = if (isHotspotCam) {
-                "注意，前方 $distMeters 公尺有警車經常出沒點，速限 ${cam.speedLimit}"
+                "注意，前方 $distMeters 公尺有警察駐點，速限 ${cam.speedLimit}"
             } else {
                 "前方 $distMeters 公尺有測速照相，速限 ${cam.speedLimit}"
             }
             val disp = if (isHotspotCam) {
-                "🚔 警車出沒 ${distMeters}m (速限 ${cam.speedLimit})"
+                "🚔 警察駐點 ${distMeters}m (速限 ${cam.speedLimit})"
             } else {
                 "測速照相 ${distMeters}m (速限 ${cam.speedLimit})"
             }

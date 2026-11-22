@@ -70,7 +70,7 @@ internal object OverlayStateEvaluator {
                 val icon = if (isHotspot) "🚔"
                            else if (cam.camera.type == CameraType.INTERVAL) "⏱️"
                            else "📸"
-                val label = if (isHotspot) "警車出沒" else cam.camera.type.label
+                val label = if (isHotspot) "警察駐點" else cam.camera.type.label
                 cameraTitleText = if (isOverspeed) "$icon $label · 已超速" else "$icon $label"
                 cameraDistanceText = CameraAlertPolicy.distanceLabel(cam.distanceMeters)
                 val farDist = CameraAlertPolicy.thresholds(cam.camera, snap.speedKmh.coerceAtLeast(60)).farMeters.coerceAtLeast(300.0)

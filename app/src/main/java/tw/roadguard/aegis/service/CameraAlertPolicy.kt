@@ -136,15 +136,24 @@ internal object CameraAlertPolicy {
         "前方 ${distanceMeters.roundToInt().coerceAtLeast(0)} 公尺"
     }
 
+    /** 語音用距離：已取整到 50 公尺；1 公里以上講「1 公里」「1.5 公里」，不講「1.0 公里」。 */
+    fun spokenDistance(roundedMeters: Int): String {
+        if (roundedMeters < 1000) return "$roundedMeters 公尺"
+        val km = roundedMeters / 1000.0
+        val text = if (roundedMeters % 1000 == 0) "${roundedMeters / 1000}" else String.format(Locale.TAIWAN, "%.1f", km)
+        return "$text 公里"
+    }
+
     fun message(camera: SpeedCamera, stage: Int, distanceMeters: Double, isOver: Boolean): String {
         val meters = ((distanceMeters / 50).toInt() * 50).coerceAtLeast(50)
         val isFreewayHotspot = isFreewayPoliceHotspot(camera)
         if (isFreewayHotspot) {
+            val dist = spokenDistance(meters)
             val speedStr = if (camera.speedLimit > 0) "，速限 ${camera.speedLimit}" else ""
-            return if (isOver) {
-                "警告！您已超速，前方 $meters 公尺有警車經常出沒點$speedStr，請立即減速！"
-            } else {
-                "注意，前方 $meters 公尺有警車經常出沒點$speedStr"
+            return when {
+                isOver -> "警告！您已超速，前方 ${dist}警察駐點$speedStr，請立即減速！"
+                stage == 1 -> "注意，前方 $dist，國道警察經常駐點$speedStr。"
+                else -> "接近警察駐點，前方 $dist$speedStr。"
             }
         }
         val kind = when (camera.type) {
@@ -163,14 +172,27 @@ internal object CameraAlertPolicy {
     }
 }
 
-/** A null result suppresses all alerts; zero allows a recurring overspeed beep without repeating speech. */
+/**
+ * A null result suppresses all alerts; zero allows a recurring overspeed beep without repeating speech.
+ *
+ * TASK-CURVE-04：是否「正在遠離」改看趨勢——距離連續 3 次變大（每次 > 1 m），或比最近距離多 30 m 以上才略過。
+ * 舊版「比上次多 6 m 就整次略過」會被彎道與單次 GPS 抖動觸發，連嗶聲一起消失。
+ */
 internal class CameraAlertTracker {
     private val stages = ConcurrentHashMap<String, Int>()
     private val distances = ConcurrentHashMap<String, Double>()
+    private val minDistances = ConcurrentHashMap<String, Double>()
+    private val increases = ConcurrentHashMap<String, Int>()
 
     fun update(camera: SpeedCamera, distanceMeters: Double, speedKmh: Int): Int? {
         val previousDistance = distances.put(camera.id, distanceMeters)
-        if (previousDistance != null && distanceMeters > previousDistance + 6.0) return null
+        val minDistance = minOf(minDistances[camera.id] ?: distanceMeters, distanceMeters)
+        minDistances[camera.id] = minDistance
+        val increasing = if (previousDistance != null && distanceMeters > previousDistance + 1.0) {
+            (increases[camera.id] ?: 0) + 1
+        } else 0
+        increases[camera.id] = increasing
+        if (increasing >= 3 || distanceMeters > minDistance + 30.0) return null
         val thresholds = CameraAlertPolicy.thresholds(camera, speedKmh)
         val stage = when {
             distanceMeters <= thresholds.nearMeters -> 2
@@ -182,8 +204,18 @@ internal class CameraAlertTracker {
         return stage
     }
 
+    /** 清除單一測速點的播報記憶（確認通過並離開後、或不重複提醒記憶到期時呼叫）。 */
+    fun forget(cameraId: String) {
+        stages.remove(cameraId)
+        distances.remove(cameraId)
+        minDistances.remove(cameraId)
+        increases.remove(cameraId)
+    }
+
     fun clear() {
         stages.clear()
         distances.clear()
+        minDistances.clear()
+        increases.clear()
     }
 }

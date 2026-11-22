@@ -44,7 +44,7 @@ class TestFreewayPoliceHotspot(unittest.TestCase):
         self.assertTrue(is_compatible_south, "南下行駛時應相容南下避車彎取締點")
 
     def test_triple_filter_crosstrack_corridor_35m(self):
-        # 國道警車出沒點橫向偏距門檻限定 35m，防止平行側車道誤觸
+        # 國道警察駐點橫向偏距門檻限定 35m，防止平行側車道誤觸
         # 距相機 500m，若偏角 5° -> 偏距 = 500 * sin(5°) ≈ 43.5m > 35m 應剔除
         dist = 500.0
         angle_deg = 5.0
@@ -64,7 +64,7 @@ class TestFreewayPoliceHotspot(unittest.TestCase):
         self.assertEqual(res_normal["priority"], 3)
         self.assertFalse(res_normal["is_urgent"])
         self.assertFalse(res_normal["flush_queue"])
-        self.assertIn("前方 850 公尺有警車經常出沒點", res_normal["text"])
+        self.assertIn("前方 850 公尺有警察駐點", res_normal["text"])
         self.assertNotIn("已超速", res_normal["text"])
 
         # 2. 超速：115 km/h (速限 100) -> 最高緊急優先級 1，緊急插播，紅藍警燈微光邊框
@@ -73,7 +73,7 @@ class TestFreewayPoliceHotspot(unittest.TestCase):
         self.assertTrue(res_over["is_urgent"])
         self.assertTrue(res_over["flush_queue"])
         self.assertTrue(res_over["police_flash"])
-        self.assertIn("警告！您已超速，前方 400 公尺有警車經常出沒點，速限 100，請立即減速！", res_over["text"])
+        self.assertIn("警告！您已超速，前方 400 公尺警察駐點，速限 100，請立即減速！", res_over["text"])
 
     def test_vector_pass_gate_instant_clearing(self):
         # 當車身通過避車彎（距離拉遠且相對角轉向車尾 > 90°）
@@ -106,7 +106,7 @@ class TestFreewayPoliceHotspot(unittest.TestCase):
                 "is_urgent": True,
                 "flush_queue": True,
                 "police_flash": True,
-                "text": f"警告！您已超速，前方 {int(distance)} 公尺有警車經常出沒點，速限 {speed_limit}，請立即減速！"
+                "text": f"警告！您已超速，前方 {int(distance)} 公尺警察駐點，速限 {speed_limit}，請立即減速！"
             }
         else:
             return {
@@ -114,7 +114,7 @@ class TestFreewayPoliceHotspot(unittest.TestCase):
                 "is_urgent": False,
                 "flush_queue": False,
                 "police_flash": False,
-                "text": f"注意，前方 {int(distance)} 公尺有警車經常出沒點，速限 {speed_limit}"
+                "text": f"注意，前方 {int(distance)} 公尺有警察駐點，速限 {speed_limit}"
             }
 
     def _check_vector_passed(self, current_dist, min_dist, rel_angle):

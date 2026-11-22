@@ -233,7 +233,7 @@ class CameraAlertPolicyTest {
         assertEquals(AlertPriority.EMERGENCY_OVERSPEED, outOver.priority)
         assertTrue(outOver.isUrgentTone)
         assertTrue(outOver.isFlushQueue)
-        assertTrue(outOver.speechText?.contains("警車經常出沒點") == true)
+        assertTrue(outOver.speechText?.contains("警察駐點") == true)
         assertTrue(outOver.speechText?.contains("已超速") == true)
 
         // 未超速 100 km/h
@@ -249,6 +249,93 @@ class CameraAlertPolicyTest {
         assertFalse(outNormal.isUrgentTone)
         assertFalse(outNormal.isFlushQueue)
         assertTrue(outNormal.speechText?.contains("注意") == true)
-        assertTrue(outNormal.speechText?.contains("警車經常出沒點") == true)
+        assertTrue(outNormal.speechText?.contains("警察駐點") == true)
+    }
+
+    private fun freewayPoliceSpot(limit: Int = 110) = SpeedCamera(
+        "hot-1", "臺中市", "后里區", "國道一號南下 158.6K 大安溪橋南端避車彎【經常出沒移動式測速】",
+        "內政部警政署國道公路警察局", 24.3312, 120.7185, "南下經常出沒取締", limit, CameraType.HOTSPOT
+    )
+
+    @Test fun freewayPoliceSpotStagesUseDistinctWording() {
+        val cam = freewayPoliceSpot()
+        assertEquals(
+            "注意，前方 1 公里，國道警察經常駐點，速限 110。",
+            CameraAlertPolicy.message(cam, 1, 1000.0, false)
+        )
+        assertEquals(
+            "注意，前方 950 公尺，國道警察經常駐點，速限 110。",
+            CameraAlertPolicy.message(cam, 1, 970.0, false)
+        )
+        assertEquals(
+            "接近警察駐點，前方 400 公尺，速限 110。",
+            CameraAlertPolicy.message(cam, 2, 420.0, false)
+        )
+        assertNotEquals(CameraAlertPolicy.message(cam, 1, 400.0, false), CameraAlertPolicy.message(cam, 2, 400.0, false))
+    }
+
+    @Test fun freewayPoliceSpotOverspeedWordingAtEitherStage() {
+        val cam = freewayPoliceSpot()
+        val expected = "警告！您已超速，前方 400 公尺警察駐點，速限 110，請立即減速！"
+        assertEquals(expected, CameraAlertPolicy.message(cam, 1, 400.0, true))
+        assertEquals(expected, CameraAlertPolicy.message(cam, 2, 400.0, true))
+        assertEquals(
+            "警告！您已超速，前方 1.5 公里警察駐點，速限 110，請立即減速！",
+            CameraAlertPolicy.message(cam, 1, 1520.0, true)
+        )
+    }
+
+    @Test fun freewayPoliceSpotWithoutLimitOmitsLimit() {
+        val cam = freewayPoliceSpot(limit = 0)
+        assertEquals("接近警察駐點，前方 400 公尺。", CameraAlertPolicy.message(cam, 2, 400.0, false))
+    }
+
+    @Test fun arbitratorPoliceSpotDisplayAndInCallWording() {
+        val cam = freewayPoliceSpot()
+        val normal = AlertArbitrator.arbitrate(ArbitrationInput(100, 110, 800.0, cam))
+        assertTrue(normal.displayMessage.contains("警察駐點"))
+        val over = AlertArbitrator.arbitrate(ArbitrationInput(125, 110, 400.0, cam))
+        assertTrue(over.displayMessage.contains("警察駐點"))
+        val inCall = AlertArbitrator.arbitrate(ArbitrationInput(100, 110, 800.0, cam, isInCall = true))
+        assertEquals("通話中視覺警示：前方警察駐點", inCall.displayMessage)
+        val inCallOver = AlertArbitrator.arbitrate(ArbitrationInput(125, 110, 400.0, cam, isInCall = true))
+        assertEquals("通話中視覺警示：⚠️ 警察駐點超速！", inCallOver.displayMessage)
+        for (out in listOf(normal, over, inCall, inCallOver)) {
+            assertFalse(out.displayMessage.contains("警車"))
+            assertFalse(out.speechText?.contains("警車") == true)
+        }
+    }
+
+    @Test fun singleGpsJitterDoesNotSuppressAlerts() {
+        val cam = camera()
+        val tracker = CameraAlertTracker()
+        assertEquals(1, tracker.update(cam, 520.0, 100))
+        assertEquals(0, tracker.update(cam, 510.0, 100))
+        assertEquals("單次 +10 m 抖動不可略過（舊版 +6 m 就整次略過）", 0, tracker.update(cam, 520.0, 100))
+        assertEquals(0, tracker.update(cam, 505.0, 100))
+        assertEquals(2, tracker.update(cam, 395.0, 100))
+    }
+
+    @Test fun movingAwayIsDetectedByTrend() {
+        val cam = camera()
+        val tracker = CameraAlertTracker()
+        assertEquals(2, tracker.update(cam, 300.0, 100))
+        assertEquals(0, tracker.update(cam, 302.0, 100))
+        assertEquals(0, tracker.update(cam, 304.0, 100))
+        assertNull("連續 3 次變大才略過", tracker.update(cam, 306.0, 100))
+        val t2 = CameraAlertTracker()
+        assertEquals(2, t2.update(cam, 300.0, 100))
+        assertNull("比最近距離多 30 m 以上就略過", t2.update(cam, 331.0, 100))
+    }
+
+    @Test fun forgetAllowsCameraToBeAnnouncedAgain() {
+        val cam = camera()
+        val tracker = CameraAlertTracker()
+        assertEquals(1, tracker.update(cam, 900.0, 100))
+        assertEquals(2, tracker.update(cam, 380.0, 100))
+        assertEquals(0, tracker.update(cam, 350.0, 100))
+        tracker.forget(cam.id)
+        assertEquals(1, tracker.update(cam, 950.0, 100))
+        assertEquals(2, tracker.update(cam, 390.0, 100))
     }
 }
