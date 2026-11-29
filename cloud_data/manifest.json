@@ -1,6 +1,6 @@
 {
-  "version": "2026.11.29.0401",
-  "updatedAt": "2026/11/29 04:01",
+  "version": "2026.11.29.1526",
+  "updatedAt": "2026/11/29 15:26",
   "cameraCount": 1975,
   "intervalCameraCount": 67,
   "hotspotCameraCount": 72,
@@ -9,7 +9,7 @@
   "closureCount": 302,
   "constructionCount": 223,
   "sha256Cameras": "a5cf2c6df5fb50b54420a98fb6afdf684703ccf9ebd0f9354bb60b637dd33df6",
-  "sha256Events": "64c0697210d2acf6655c0761176213d6ee3eca4edeeb9eb935274bb277ae04c4",
+  "sha256Events": "5b6603160e9ba6d01190344cdfe64bcf048dcb50e69e2c0d50e405052ac46f38",
   "files": {
     "camerasCsv": "taiwan_cameras_latest.csv",
     "camerasJson": "taiwan_cameras_latest.json",
