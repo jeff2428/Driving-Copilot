@@ -20,6 +20,8 @@ internal data class OverlayDisplayConfig(
     val cameraDistanceText: String? = null,
     val roadAlertText: String? = null,
     val roadAlertColorHex: String = "#FBBF24",
+    val secondaryCameraText: String? = null,
+    val secondaryCameraColorHex: String = "#CBD5E1",
     val isPoliceAlert: Boolean = false,
     val progressFraction: Float = 0f,
     val isDeadReckoning: Boolean = false
@@ -30,7 +32,9 @@ internal object OverlayStateEvaluator {
         snap: RadarSnapshot,
         currentZoneStatus: IntervalSpeedTracker.ZoneStatus?
     ): OverlayDisplayConfig {
-        val cam = snap.nearestCamera
+        val firstGroup = snap.alertCameras.firstOrNull()
+        val secondGroup = snap.alertCameras.getOrNull(1)
+        val cam = firstGroup?.toScoredCamera() ?: snap.nearestCamera
         val tunnel = snap.tunnelLaneAdvice
         val ev = snap.nearestRoadEvent
 
@@ -49,7 +53,7 @@ internal object OverlayStateEvaluator {
         if (!hasAlert) {
             return OverlayDisplayConfig(
                 mode = OverlayMode.COMPACT_SPEED,
-                speedText = "${snap.speedKmh}",
+                speedText = snap.displayedSpeedKmh?.toString() ?: "—",
                 isOverspeed = false,
                 progressFraction = 0f,
                 isDeadReckoning = false
@@ -61,20 +65,34 @@ internal object OverlayStateEvaluator {
         var cameraDistanceText: String? = null
         var roadAlertText: String? = null
         var roadAlertColorHex = "#FBBF24"
+        var secondaryCameraText: String? = null
+        var secondaryCameraColorHex = "#CBD5E1"
         var progressFraction = 0f
 
         when {
             cam != null && !(isZoneAlert && currentZoneStatus?.isAverageOverspeed == true) -> {
-                speedLimitText = "${cam.camera.speedLimit}"
+                val primaryLimit = firstGroup?.speedLimit ?: cam.camera.speedLimit
+                speedLimitText = "$primaryLimit"
                 val isHotspot = cam.camera.type == CameraType.HOTSPOT
                 val icon = if (isHotspot) "🚔"
                            else if (cam.camera.type == CameraType.INTERVAL) "⏱️"
                            else "📸"
-                val label = if (isHotspot) "警察駐點" else cam.camera.type.label
+                val label = firstGroup?.typeLabel ?: if (isHotspot) "警察駐點" else cam.camera.type.label
                 cameraTitleText = if (isOverspeed) "$icon $label · 已超速" else "$icon $label"
                 cameraDistanceText = CameraAlertPolicy.distanceLabel(cam.distanceMeters)
                 val farDist = CameraAlertPolicy.thresholds(cam.camera, snap.speedKmh.coerceAtLeast(60)).farMeters.coerceAtLeast(300.0)
                 progressFraction = (1.0 - (cam.distanceMeters / farDist)).toFloat().coerceIn(0.05f, 1.0f)
+
+                if (secondGroup != null) {
+                    val secIcon = when (secondGroup.primaryCamera.type) {
+                        CameraType.HOTSPOT -> "🚔"
+                        CameraType.INTERVAL -> "⏱️"
+                        else -> "📸"
+                    }
+                    val secDist = secondGroup.distanceMeters.roundToInt().coerceAtLeast(0)
+                    secondaryCameraText = "接著 ▸ $secIcon ${secondGroup.typeLabel} ${secDist}m・限 ${secondGroup.speedLimit}"
+                    secondaryCameraColorHex = if (secondGroup.speedLimit < primaryLimit) "#FBBF24" else "#CBD5E1"
+                }
             }
             isZoneAlert -> {
                 speedLimitText = "${currentZoneStatus?.camera?.speedLimit ?: "--"}"
@@ -92,7 +110,7 @@ internal object OverlayStateEvaluator {
                 speedLimitText = "90"
                 val chosenSpeed = if (tunnel?.recommendedLane == "inner") tunnel.innerSpeedKmh else tunnel?.outerSpeedKmh
                 val speedStr = if (chosenSpeed != null && chosenSpeed > 0) " (${chosenSpeed}km/h)" else ""
-                cameraTitleText = if (tunnel?.hasLaneRecommendation == true) "🚇 建議走${tunnel.recommendedLaneName}$speedStr" else "雪隧 · 暫無即時資料"
+                cameraTitleText = if (tunnel?.hasLaneRecommendation == true) "🚇 建議走${tunnel.recommendedLaneName}$speedStr" else "雪隧 · ${tunnel?.unavailableMessage ?: "暫無即時資料"}"
                 progressFraction = ((2500.0 - tunnel!!.distanceToEntranceMeters) / 2180.0).toFloat().coerceIn(0.05f, 1.0f)
             }
             isOverspeed -> {
@@ -133,13 +151,15 @@ internal object OverlayStateEvaluator {
 
         return OverlayDisplayConfig(
             mode = OverlayMode.ALERT,
-            speedText = "${snap.speedKmh}",
+            speedText = snap.displayedSpeedKmh?.toString() ?: "—",
             isOverspeed = isOverspeed,
             speedLimitText = speedLimitText,
             cameraTitleText = cameraTitleText,
             cameraDistanceText = cameraDistanceText,
             roadAlertText = roadAlertText,
             roadAlertColorHex = roadAlertColorHex,
+            secondaryCameraText = secondaryCameraText,
+            secondaryCameraColorHex = secondaryCameraColorHex,
             isPoliceAlert = cam?.camera?.type == CameraType.HOTSPOT,
             progressFraction = progressFraction,
             isDeadReckoning = isDeadReckoning

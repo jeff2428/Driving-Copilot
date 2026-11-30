@@ -39,7 +39,8 @@ public struct RoadGuardLiveActivity: Widget {
 
                 DynamicIslandExpandedRegion(.trailing) {
                     VStack(alignment: .trailing, spacing: 0) {
-                        Text("\(context.state.speedKmh)")
+                        Text(context.state.speedText(isStale: context.isStale))
+                            .monospacedDigit()
                             .font(.system(size: 30, weight: .black, design: .rounded))
                             .foregroundColor(context.state.isOverspeed ? .red : .white)
                         Text("km/h")
@@ -49,7 +50,9 @@ public struct RoadGuardLiveActivity: Widget {
                 }
 
                 DynamicIslandExpandedRegion(.center) {
-                    if let lane = context.state.hsuehshanLane {
+                    if context.isStale {
+                        Text("資料已過期")
+                    } else if let lane = context.state.hsuehshanLane {
                         // 雪隧車道建議
                         VStack(spacing: 2) {
                             Text(lane)
@@ -64,7 +67,7 @@ public struct RoadGuardLiveActivity: Widget {
                     } else if let type = context.state.cameraTypeLabel, let dist = context.state.cameraDistanceMeters {
                         // 前方測速照相
                         VStack(spacing: 2) {
-                            Text("📸 \(type)")
+                            Label(type, systemImage: "camera.fill")
                                 .font(.system(size: 14, weight: .bold))
                                 .foregroundColor(.white)
                             Text("\(Int(dist)) 公尺")
@@ -84,7 +87,7 @@ public struct RoadGuardLiveActivity: Widget {
                 }
 
                 DynamicIslandExpandedRegion(.bottom) {
-                    if context.state.isOverspeed {
+                    if context.state.isOverspeed && !context.isStale {
                         HStack {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundColor(.white)
@@ -115,11 +118,13 @@ public struct RoadGuardLiveActivity: Widget {
                 }
             } compactTrailing: {
                 // 動態島膠囊右側：GPS 時速 (超速紅字)
-                Text("\(context.state.speedKmh)")
+                Text(context.state.speedText(isStale: context.isStale))
+                    .monospacedDigit()
                     .font(.system(size: 14, weight: .black, design: .rounded))
                     .foregroundColor(context.state.isOverspeed ? .red : .white)
             } minimal: {
-                Text("\(context.state.speedKmh)")
+                Text(context.state.speedText(isStale: context.isStale))
+                    .monospacedDigit()
                     .font(.system(size: 12, weight: .black))
                     .foregroundColor(context.state.isOverspeed ? .red : .white)
             }
@@ -150,8 +155,10 @@ struct LockScreenLiveActivityView: View {
 
             // 中央資訊：測速或雪隧建議
             VStack(alignment: .leading, spacing: 3) {
-                if let lane = context.state.hsuehshanLane {
-                    Text("🚇 \(lane)")
+                if context.isStale {
+                    Text("資料已過期").font(.headline)
+                } else if let lane = context.state.hsuehshanLane {
+                    Label(lane, systemImage: "tunnel")
                         .font(.system(size: 16, weight: .black))
                         .foregroundColor(.green)
                     if let reason = context.state.hsuehshanReason {
@@ -180,13 +187,14 @@ struct LockScreenLiveActivityView: View {
                             .font(.caption)
                             .foregroundColor(.gray)
                     }
+                } else if let event = context.state.eventWarning {
+                    Label(event, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundColor(.orange)
                 } else {
                     Text("神盾路況監測中")
                         .font(.headline)
                         .foregroundColor(.white)
-                    Text("雷達掃描中・祝您行車平安")
-                        .font(.caption)
-                        .foregroundColor(.gray)
                 }
             }
 
@@ -194,7 +202,8 @@ struct LockScreenLiveActivityView: View {
 
             // 右側目前時速
             VStack(spacing: 0) {
-                Text("\(context.state.speedKmh)")
+                Text(context.state.speedText(isStale: context.isStale))
+                    .monospacedDigit()
                     .font(.system(size: 38, weight: .black, design: .rounded))
                     .foregroundColor(context.state.isOverspeed ? .red : .white)
                 Text("km/h")
@@ -204,7 +213,8 @@ struct LockScreenLiveActivityView: View {
             }
         }
         .padding(14)
-        .background(Color.black.opacity(0.88))
+        .foregroundColor(.white)
+        .activityBackgroundTint(Color(red: 0.06, green: 0.09, blue: 0.15))
     }
 }
 #endif

@@ -125,4 +125,4 @@ if __name__ == '__main__':
             
     if not all_ok:
         sys.exit(1)
-    print("\n🎉 All 13 Swift source files passed structural and delimiter validation!")
+    print(f"\n🎉 All {len(files)} Swift source files passed structural and delimiter validation!")

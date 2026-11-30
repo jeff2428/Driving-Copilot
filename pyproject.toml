@@ -10,6 +10,9 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
 
+[project.optional-dependencies]
+osm = ["osmium>=3.7.0"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py310"

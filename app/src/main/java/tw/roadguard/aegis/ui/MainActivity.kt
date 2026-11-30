@@ -26,7 +26,11 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
-import android.webkit.JavascriptInterface
+import android.webkit.WebMessage
+import android.webkit.WebMessagePort
+import android.webkit.WebResourceRequest
+import tw.roadguard.aegis.ads.AppUpdateManager
+import tw.roadguard.aegis.data.HsuehshanTunnelClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.*
@@ -66,7 +70,7 @@ class MainActivity : AppCompatActivity() {
     private val cGreen = "#10B981"
     private val cSlate = "#64748B"
 
-    private enum class Panel { NONE, NEARBY, REPORT, SETTINGS }
+    private enum class Panel { NONE, NEARBY, REPORT, TRACE, SETTINGS }
 
     private var svc: RoadGuardService? = null
     private var bound = false
@@ -77,6 +81,9 @@ class MainActivity : AppCompatActivity() {
     private var hudMirrored = false
     private var nearbyFilter = 0 // 0=全部 1=封閉施工 2=測速
     private var reportLimit = 60
+    private var reportDraft = ""
+    private var syncingRoadData = false
+    private var mapBottomInsetDp = 0
     private var lastMapPush = 0L
     private var lastMapSignature = ""
     private var lastListBuild = 0L
@@ -110,10 +117,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var panelHost: LinearLayout
     private lateinit var navItems: List<Pair<Panel, LinearLayout>>
     private lateinit var startDrivingBtn: TextView
+    private lateinit var simulationButton: TextView
+    private lateinit var parkedNavigation: LinearLayout
 
     // 面板內動態區塊
     private var nearbyListHost: LinearLayout? = null
     private var nearbyFreshTv: TextView? = null
+    private val updateManager by lazy { AppUpdateManager(applicationContext) }
+    private var mapPort: WebMessagePort? = null
+    private var pendingDriveStart = false
+    private var locationServiceRequested = false
+    private var pendingSimulation = false
     private val snapshotListener: (RadarSnapshot) -> Unit = { s -> runOnUiThread { render(s) } }
 
     private val conn = object : ServiceConnection {
@@ -122,20 +136,20 @@ class MainActivity : AppCompatActivity() {
             bound = true
             svc?.addSnapshotListener(snapshotListener)
             styleVoiceFab()
-            svc?.adManager?.preloadAd(this@MainActivity)
-            svc?.let { s ->
-                s.adManager.updateManager.checkForAppUpdate(
-                    activity = this@MainActivity,
-                    manualCheck = false,
-                    proLicenseManager = s.adManager.licenseManager
-                )
+            updateManager.checkForAppUpdate(this@MainActivity)
+            if (pendingDriveStart) {
+                pendingDriveStart = false
+                startDriving()
+            } else if (pendingSimulation) {
+                pendingSimulation = false
+                showSimulationPickerDialog()
             }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             svc?.removeSnapshotListener(snapshotListener)
             svc = null
-            bound = false
+            locationServiceRequested = false
         }
     }
 
@@ -162,14 +176,13 @@ class MainActivity : AppCompatActivity() {
             registerReceiver(exitReceiver, filter)
         }
         buildUi()
-        requestPermissionsIfNeeded()
+        bindRadarService()
     }
 
     override fun onResume() {
         super.onResume()
-        if (!bound && hasLocationPermission()) startRadarService()
+        if (hasLocationPermission()) startRadarService()
         if (bound) styleVoiceFab()
-        svc?.adManager?.preloadAd(this)
     }
 
     override fun onDestroy() {
@@ -182,6 +195,8 @@ class MainActivity : AppCompatActivity() {
             unbindService(conn)
             bound = false
         }
+        mapPort?.close()
+        webView.destroy()
         super.onDestroy()
     }
 
@@ -228,24 +243,59 @@ class MainActivity : AppCompatActivity() {
         .any { ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED }
 
     private fun startRadarService() {
-        if (bound || !hasLocationPermission()) return
+        if (!hasLocationPermission() || locationServiceRequested) return
         val intent = Intent(this, RoadGuardService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
-        bound = bindService(intent, conn, Context.BIND_AUTO_CREATE)
+        startForegroundService(intent)
+        locationServiceRequested = true
+        bindRadarService()
+    }
+
+    private fun bindRadarService() {
+        if (bound) return
+        bound = bindService(Intent(this, RoadGuardService::class.java), conn, Context.BIND_AUTO_CREATE)
     }
 
     private fun requestPermissionsIfNeeded() {
-        val perms = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) perms.add(Manifest.permission.POST_NOTIFICATIONS)
-        val missing = perms.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isNotEmpty()) ActivityCompat.requestPermissions(this, missing.toTypedArray(), 2001)
+        AlertDialog.Builder(this)
+            .setTitle("啟用行車定位")
+            .setMessage("定位用來計算車速與判斷前方測速或施工。精確定位才能可靠辨識相鄰道路。")
+            .setPositiveButton("繼續") { _, _ ->
+                ActivityCompat.requestPermissions(this, arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION
+                ), 2001)
+            }
+            .setNegativeButton("稍後") { _, _ ->
+                pendingDriveStart = false
+                pendingSimulation = false
+            }
+            .show()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 2002) {
+            startDriving()
+            return
+        }
         if (requestCode == 2001) {
-            if (hasLocationPermission()) startRadarService()
-            else Toast.makeText(this, "需要定位權限才能啟動行車警示", Toast.LENGTH_LONG).show()
+            if (hasLocationPermission()) {
+                startRadarService()
+                if (pendingDriveStart && svc != null) {
+                    pendingDriveStart = false
+                    startDriving()
+                }
+            } else {
+                pendingDriveStart = false
+                pendingSimulation = false
+                idleChip.text = "定位未授權"
+                AlertDialog.Builder(this)
+                    .setMessage("允許定位後可啟動行車警示。")
+                    .setPositiveButton("開啟系統設定") { _, _ ->
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName)))
+                    }
+                    .setNegativeButton("稍後", null)
+                    .show()
+            }
         }
     }
 
@@ -340,17 +390,50 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun buildUi() {
         root = FrameLayout(this).apply { setBackgroundColor(color(cBg)) }
+        if (Build.VERSION.SDK_INT >= 35 && applicationInfo.targetSdkVersion >= 35) {
+            androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+                val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or
+                    androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
+        }
 
         // ---- 1. 全螢幕地圖 ----
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
             setBackgroundColor(color("#0E1420"))
-            addJavascriptInterface(MapBridge(), "Android")
             webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView?, url: String?) {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    val uri = request.url
+                    if (request.isForMainFrame && request.hasGesture() && uri.scheme == "https" &&
+                        uri.host in setOf("www.openstreetmap.org", "opendatacommons.org")) {
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                    }
+                    return true
+                }
+
+                override fun onPageFinished(view: WebView, url: String?) {
+                    if (url != "https://roadguard.tw/") return
+                    mapPort?.close()
+                    val ports = view.createWebMessageChannel()
+                    mapPort = ports[0]
+                    ports[0].setWebMessageCallback(object : WebMessagePort.WebMessageCallback() {
+                        override fun onMessage(port: WebMessagePort, message: WebMessage) {
+                            val value = message.data
+                            if (value == "true" || value == "false") {
+                                following = value == "true"
+                                styleRecenterFab()
+                            }
+                        }
+                    })
+                    view.postWebMessage(WebMessage("roadguard-map", arrayOf(ports[1])), Uri.parse("https://roadguard.tw"))
                     mapReady = true
                     applyMapMode()
+                    updateMapControlInset()
                     svc?.latestSnapshot?.let { pushMap(it, force = true) }
                 }
             }
@@ -373,7 +456,14 @@ class MainActivity : AppCompatActivity() {
             leftMargin = dp(10); bottomMargin = dp(6)
         })
 
-        overlay.addView(buildBottomSheet(), lp(MATCH, WRAP))
+        val bottomSheet = buildBottomSheet()
+        bottomSheet.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) {
+                mapBottomInsetDp = ((bottom - top) / resources.displayMetrics.density).roundToInt()
+                updateMapControlInset()
+            }
+        }
+        overlay.addView(bottomSheet, lp(MATCH, WRAP))
         setContentView(root)
     }
 
@@ -392,20 +482,18 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(12), dp(10), dp(12), 0)
         }
 
-        simPill = tv("🛣️ 模擬試駕中・點此切換或停止", 12f, "#1F1300", true).apply {
+        simPill = tv("模擬試駕", 12f, "#1F1300", true).apply {
             background = rounded("#FDE047", 14)
             setPadding(dp(12), dp(6), dp(12), dp(6))
             visibility = View.GONE
-            setOnClickListener { showSimulationPickerDialog() }
         }
         wrap.addView(simPill, lp(WRAP, WRAP).apply { bottomMargin = dp(8); gravity = Gravity.CENTER_HORIZONTAL })
 
-        idleChip = tv("✓ 前方路況良好・點此看短片免費更新圖資", 13f, cText, true).apply {
-            background = glassGradient(intArrayOf(color("#EA0F172A"), color("#E61E293B")), 20, "#38BDF8", 1)
+        idleChip = tv(if (hasLocationPermission()) "定位已授權・待機" else "尚未開啟定位", 13f, cText, true).apply {
+            background = rounded(cCard, 14, cLine)
             setPadding(dp(14), dp(8), dp(14), dp(8))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setOnClickListener { triggerRewardedCloudUpdate() }
         }
         wrap.addView(idleChip, lp(WRAP, WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL })
 
@@ -431,8 +519,8 @@ class MainActivity : AppCompatActivity() {
         }
         alertDist = tv("1.9 公里", 26f, cText, true)
         alertType = tv("道路施工", 14f, cAmber, true).apply { setPadding(dp(8), 0, 0, dp(3)) }
-        distRow.addView(alertDist)
-        distRow.addView(alertType)
+        distRow.addView(alertDist, lp(WRAP, WRAP))
+        distRow.addView(alertType, lp(0, WRAP, 1f))
         col.addView(distRow)
 
         alertDrBadge = tv("📡 隧道盲區慣性推估中", 11f, "#E0F2FE", true).apply {
@@ -445,7 +533,7 @@ class MainActivity : AppCompatActivity() {
         alertTitle = tv("", 15f, cText, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         alertDesc = tv("", 12.5f, "#CBD5E1").apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
         alertSecondary = tv("", 12f, cSub, true).apply {
-            maxLines = 1; ellipsize = TextUtils.TruncateAt.END; visibility = View.GONE
+            maxLines = 2; ellipsize = TextUtils.TruncateAt.END; visibility = View.GONE
             setPadding(0, dp(4), 0, 0)
         }
         alertProgressFillBg = rounded("#38BDF8", 3)
@@ -466,7 +554,7 @@ class MainActivity : AppCompatActivity() {
         return wrap
     }
 
-    private fun fab(text: String, onClick: () -> Unit) = tv(text, 18f, cText, true).apply {
+    private fun fab(text: String, onClick: () -> Unit) = tv(text, 13f, cText, true).apply {
         gravity = Gravity.CENTER
         background = oval("#F2111827", cLine, 1)
         elevation = dp(4).toFloat()
@@ -475,18 +563,30 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildFabColumn(): View {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fabNight = fab("🌙") { cycleMapMode() }
-        fabVoice = fab("🔊") { toggleVoice() }
-        fabRecenter = fab("◎") {
+        fabNight = fab("日夜") { cycleMapMode() }
+        fabVoice = fab("語音") { toggleVoice() }
+        fabRecenter = fab("回中") {
             following = true
             if (mapReady) webView.evaluateJavascript("window.recenter();", null)
             styleRecenterFab()
         }
-        val fabExit = fab("⏻") { confirmExitApp() }.apply {
-            setTextColor(color("#EF4444"))
+        val controls = listOf(fabNight, fabVoice, fabRecenter)
+        for (view in controls) {
+            col.addView(view, lp(dp(52), dp(48)))
         }
-        for ((i, v) in listOf(fabNight, fabVoice, fabRecenter, fabExit).withIndex()) {
-            col.addView(v, lp(dp(48), dp(48)).apply { if (i > 0) topMargin = dp(10) })
+        fun placeControls(horizontal: Boolean) {
+            col.orientation = if (horizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            controls.forEachIndexed { index, view ->
+                val spacing = if (index == 0) 0 else dp(8)
+                view.layoutParams = lp(dp(52), dp(48)).apply {
+                    if (horizontal) marginStart = spacing else topMargin = spacing
+                }
+            }
+        }
+        placeControls(resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
+        root.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+            val horizontal = right - left > bottom - top
+            if (horizontal != (col.orientation == LinearLayout.HORIZONTAL)) placeControls(horizontal)
         }
         styleRecenterFab()
         return col
@@ -505,7 +605,14 @@ class MainActivity : AppCompatActivity() {
             background = speedCircleBg
             elevation = dp(8).toFloat()
         }
-        speedTv = tv("0", 34f, cText, true).apply { gravity = Gravity.CENTER; includeFontPadding = false }
+        speedTv = tv("—", 34f, cText, true).apply {
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            fontFeatureSettings = "tnum"
+            if (resources.configuration.fontScale > 1.2f) {
+                setAutoSizeTextTypeUniformWithConfiguration(18, 34, 1, TypedValue.COMPLEX_UNIT_SP)
+            }
+        }
         speedCircle.addView(speedTv)
         speedCircle.addView(tv("km/h", 11f, cSub).apply { gravity = Gravity.CENTER })
         box.addView(speedCircle, FrameLayout.LayoutParams(dp(92), dp(92), Gravity.BOTTOM or Gravity.START))
@@ -531,10 +638,8 @@ class MainActivity : AppCompatActivity() {
     private fun buildBottomSheet(): View {
         val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(color("#F50F172A"), color("#FF0B1120"))
-            ).apply {
+            background = GradientDrawable().apply {
+                setColor(color(cBg))
                 val r = dp(22).toFloat()
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
                 setStroke(dp(1), color("#1E293B"))
@@ -564,28 +669,41 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { startDriving() }
         }
         sheet.addView(startDrivingBtn, lp(MATCH, dp(54)).apply { topMargin = dp(10) })
+        simulationButton = tv("模擬試駕", 14f, cText, true).apply {
+            gravity = Gravity.CENTER
+            setOnClickListener { showSimulationPickerDialog() }
+        }
+        sheet.addView(simulationButton, lp(MATCH, dp(48)))
 
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(10), 0, dp(2))
         }
         val defs = listOf(
-            Triple(Panel.NEARBY, "📍", "附近"),
-            Triple(Panel.REPORT, "➕", "回報"),
-            Triple(Panel.SETTINGS, "⚙️", "設定")
+            Triple(Panel.NEARBY, android.R.drawable.ic_menu_mylocation, "附近"),
+            Triple(Panel.REPORT, android.R.drawable.ic_input_add, "回報"),
+            Triple(Panel.TRACE, android.R.drawable.ic_menu_recent_history, "軌跡"),
+            Triple(Panel.SETTINGS, android.R.drawable.ic_menu_preferences, "設定")
         )
         navItems = defs.map { (p, icon, label) ->
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
+                minimumHeight = dp(48)
+                contentDescription = label
                 setPadding(0, dp(6), 0, dp(6))
                 setOnClickListener { openPanel(p) }
             }
-            item.addView(tv(icon, 18f).apply { gravity = Gravity.CENTER })
+            item.addView(ImageView(this).apply {
+                setImageResource(icon)
+                setColorFilter(color(cSub))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, lp(dp(22), dp(22)))
             item.addView(tv(label, 12f, cSub, true).apply { gravity = Gravity.CENTER })
             nav.addView(item, lp(0, WRAP, 1f))
             p to item
         }
+        parkedNavigation = nav
         sheet.addView(nav, lp(MATCH, WRAP))
         return sheet
     }
@@ -605,6 +723,7 @@ class MainActivity : AppCompatActivity() {
             Panel.NONE -> {}
             Panel.NEARBY -> buildNearbyPanel()
             Panel.REPORT -> buildReportPanel()
+            Panel.TRACE -> buildTracePanel()
             Panel.SETTINGS -> buildSettingsPanel()
         }
         panelScroll.visibility = if (target == Panel.NONE) View.GONE else View.VISIBLE
@@ -704,19 +823,9 @@ class MainActivity : AppCompatActivity() {
         nearbyFreshTv = tv("", 12f, cSub).apply { setPadding(0, 0, 0, dp(8)) }
         panelHost.addView(nearbyFreshTv)
 
-        val isPro = svc?.adManager?.isProMember == true
-        val adUpdateBtn = tv(
-            if (isPro) "⚡ Pro 尊享：免看廣告立即同步最新雲端圖資" else "🎬 看 5 秒廣告・免費同步最新測速與施工圖資",
-            13.5f,
-            if (isPro) "#FFFFFF" else "#1F1300",
-            true
-        ).apply {
-            gravity = Gravity.CENTER
-            background = if (isPro) rounded("#059669", 12) else rounded("#FBBF24", 12)
-            setPadding(dp(12), dp(11), dp(12), dp(11))
-            setOnClickListener { triggerRewardedCloudUpdate() }
-        }
-        panelHost.addView(adUpdateBtn, lp(MATCH, WRAP).apply { bottomMargin = dp(10) })
+        panelHost.addView(actionRow("同步圖資", "測速與即時路況") {
+            syncRoadData()
+        }, lp(MATCH, WRAP).apply { bottomMargin = dp(10) })
 
         panelHost.addView(chipRow(listOf("全部", "封閉・施工", "測速照相"), nearbyFilter) {
             nearbyFilter = it
@@ -765,7 +874,7 @@ class MainActivity : AppCompatActivity() {
         topRow.addView(btnN, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(6) })
         card.addView(topRow)
 
-        val advice = tw.roadguard.aegis.data.HsuehshanTunnelClient.getAdvice(tunnelCardDir, 0.0)
+        val advice = HsuehshanTunnelClient.getAdvice(tunnelCardDir, 0.0)
 
         // 建議車道橫幅
         val adviceBanner = LinearLayout(this).apply {
@@ -779,7 +888,7 @@ class MainActivity : AppCompatActivity() {
             }
             layoutParams = lp
         }
-        adviceBanner.addView(tv(if (advice.hasLaneRecommendation) "建議走${advice.recommendedLaneName}（${advice.recommendedLaneSide}）" else "暫無即時資料", 13.5f, "#34D399", true), lp(0, WRAP, 1f))
+        adviceBanner.addView(tv(if (advice.hasLaneRecommendation) "建議走${advice.recommendedLaneName}（${advice.recommendedLaneSide}）" else advice.unavailableMessage, 13.5f, "#34D399", true), lp(0, WRAP, 1f))
         adviceBanner.addView(tv(advice.reason, 12f, "#FBBF24"))
         card.addView(adviceBanner)
 
@@ -828,7 +937,12 @@ class MainActivity : AppCompatActivity() {
             background = rounded("#0F2942", 8)
             setPadding(dp(10), dp(6), dp(10), dp(6))
             setOnClickListener {
-                svc?.voiceEngine?.announceHsuehshanTunnel(advice.copy(isApproachingEntrance = true), force = true)
+                val current = HsuehshanTunnelClient.getAdvice(advice.direction, 1200.0)
+                if (current.hasLaneRecommendation) {
+                    svc?.voiceEngine?.announceHsuehshanTunnel(current, force = true)
+                } else {
+                    Toast.makeText(this@MainActivity, current.unavailableMessage, Toast.LENGTH_SHORT).show()
+                }
             }
         }
         if (advice.hasLaneRecommendation) bottomRow.addView(btnVoice)
@@ -872,6 +986,7 @@ class MainActivity : AppCompatActivity() {
             background = rounded(cField, 12)
             setPadding(dp(12), dp(12), dp(12), dp(12))
             setSingleLine()
+            setText(reportDraft)
         }
         panelHost.addView(note, lp(MATCH, WRAP).apply { bottomMargin = dp(12) })
 
@@ -880,10 +995,15 @@ class MainActivity : AppCompatActivity() {
             background = rounded(cRed, 14)
             setOnClickListener {
                 val s = svc ?: return@setOnClickListener
+                if (!s.latestSnapshot.hasLocationFix || s.isSimulating) {
+                    Toast.makeText(this@MainActivity, "取得目前定位後才能回報", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
                 val desc = note.text.toString().ifBlank { "道路封閉或施工" }
                 s.repository.addCustomRoadEvent("我回報的路段", desc, true, s.currentLat, s.currentLng)
                 s.recomputeRadarState()
                 Toast.makeText(this@MainActivity, "已記下這裡的封路／施工", Toast.LENGTH_SHORT).show()
+                reportDraft = ""
                 openPanel(Panel.NONE)
             }
         }, lp(MATCH, dp(60)).apply { bottomMargin = dp(14) })
@@ -898,8 +1018,14 @@ class MainActivity : AppCompatActivity() {
                 r.addView(tv("$v", 16f, if (on) "#111111" else cText, true).apply {
                     gravity = Gravity.CENTER
                     background = if (on) rounded("#FFFFFF", 12, "#E5383B", 3) else rounded(cField, 12)
-                    setOnClickListener { reportLimit = v; openPanel(Panel.NONE); openPanel(Panel.REPORT) }
-                }, lp(0, dp(46), 1f).apply { if (i > 0) leftMargin = dp(8) })
+                    isSelected = on
+                    setOnClickListener {
+                        reportLimit = v
+                        reportDraft = note.text.toString()
+                        openPanel(Panel.NONE)
+                        openPanel(Panel.REPORT)
+                    }
+                }, lp(0, dp(48), 1f).apply { if (i > 0) leftMargin = dp(8) })
             }
             grid.addView(r, lp(MATCH, WRAP))
         }
@@ -910,9 +1036,14 @@ class MainActivity : AppCompatActivity() {
             background = rounded(cBlue, 14)
             setOnClickListener {
                 val s = svc ?: return@setOnClickListener
+                if (!s.latestSnapshot.hasLocationFix || s.isSimulating) {
+                    Toast.makeText(this@MainActivity, "取得目前定位後才能回報", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
                 s.repository.addCustomSpeedCamera(note.text.toString().ifBlank { "我回報的測速點" }, reportLimit, s.currentLat, s.currentLng)
                 s.recomputeRadarState()
                 Toast.makeText(this@MainActivity, "已新增測速點（速限 $reportLimit）", Toast.LENGTH_SHORT).show()
+                reportDraft = ""
                 openPanel(Panel.NONE)
             }
         }, lp(MATCH, dp(56)).apply { topMargin = dp(4) })
@@ -969,14 +1100,19 @@ class MainActivity : AppCompatActivity() {
     private fun buildSettingsPanel() {
         val s = svc
         val repo = s?.repository
-        val adMgr = s?.adManager
-        val licMgr = adMgr?.licenseManager
-        val licStatus = licMgr?.checkLicenseStatus()
-        val isPro = licStatus?.isValidPro == true
-        panelHost.addView(sectionTitle("設定與雲端圖資中心"))
+        panelHost.addView(sectionTitle("設定"))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            panelHost.addView(actionRow("開啟行車通知", "在系統設定允許顯示行車服務狀態") {
+                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            })
+        }
+        panelHost.addView(actionRow("結束 App", "停止行車助手服務") { confirmExitApp() })
 
-        // ---- ☁️ 雲端圖資自動同步中心 & Pro 會員授權狀態 ----
+        // ---- ☁️ 雲端圖資自動同步 ----
         val gCloud = settingsGroup()
+        gCloud.addView(sectionTitle("圖資與更新"))
         val cams = repo?.cameras ?: emptyList()
         val evs = repo?.roadEvents ?: emptyList()
         val intervalCnt = cams.count { it.type == CameraType.INTERVAL }
@@ -993,53 +1129,22 @@ class MainActivity : AppCompatActivity() {
         verHeader.addView(tv("通道：${repo?.lastSyncChannelStr ?: "內建題庫"}・更新：${repo?.lastCameraSyncDateStr ?: "--"}", 12f, cSub).apply {
             setPadding(0, dp(2), 0, dp(6))
         })
+        verHeader.addView(tv("路況來源時間：${repo?.lastSyncTimeStr ?: "未知"}", 12f, cSub))
         verHeader.addView(tv("📸 測速 ${cams.size} 處（區間 $intervalCnt・經常出沒 $hotspotCnt・科技執法 $techCnt）", 12.5f, cText))
         verHeader.addView(tv("🚧 路況 ${evs.size} 筆（⛔ 封閉 $closureCnt・🚧 施工 $constrCnt）", 12.5f, cText).apply {
-            setPadding(0, dp(2), 0, dp(10))
+            setPadding(0, dp(2), 0, dp(4))
+        })
+        verHeader.addView(tv("🗺️ 測速接近路段資料 © OpenStreetMap 貢獻者，依 ODbL 授權（https://opendatacommons.org/licenses/odbl/1-0/）", 11.5f, cSub).apply {
+            setPadding(0, 0, 0, dp(10))
         })
 
-        // 醒目激勵廣告更新大按鈕
-        val updateCta = tv(
-            if (isPro) "⚡ Pro 尊享：免看廣告・立即同步最新雲端圖資"
-            else "🎬 看 5 秒廣告・免費更新最新測速與施工圖資",
-            14.5f,
-            if (isPro) "#FFFFFF" else "#1F1300",
-            true
-        ).apply {
-            gravity = Gravity.CENTER
-            background = if (isPro) rounded("#059669", 12) else rounded("#FBBF24", 12)
-            setPadding(dp(12), dp(13), dp(12), dp(13))
-            setOnClickListener { triggerRewardedCloudUpdate() }
-        }
-        verHeader.addView(updateCta, lp(MATCH, WRAP))
-        gCloud.addView(verHeader)
+        gCloud.addView(actionRow("同步圖資", "測速與即時路況") { syncRoadData() })
         gCloud.addView(divider(), lp(MATCH, 1))
-
-        // 客戶 Pro 授權
-        val devCode = licMgr?.deviceCode ?: "取得設備碼中"
         gCloud.addView(actionRow(
-            if (isPro) "👑 ${licStatus?.planLabel}（效期：${licStatus?.expiryDateStr}）"
-            else "👑 升級 Pro 免看廣告＋上車全自動更新（點擊開通）",
-            if (isPro) "本機設備碼：$devCode・已享免廣告與背景自動同步特權"
-            else "本機設備碼：$devCode・聯繫站長付款領取專屬開通碼即可解鎖"
+            "檢查軟體更新（v${updateManager.currentVersionName}）",
+            "從 GitHub 檢查新版 APK"
         ) {
-            licMgr?.showClientActivationDialog(this) {
-                svc?.recomputeRadarState()
-                openPanel(Panel.NONE); openPanel(Panel.SETTINGS)
-            }
-        })
-        gCloud.addView(divider(), lp(MATCH, 1))
-
-        // 📲 App 本體在線自動檢查更新 (In-App OTA Updater)
-        gCloud.addView(actionRow(
-            "📲 檢查軟體版本更新（目前 v${adMgr?.updateManager?.currentVersionName ?: "2.0.0"}）",
-            "在線檢查是否有新版 APK 釋出並支援一鍵下載升級"
-        ) {
-            adMgr?.updateManager?.checkForAppUpdate(
-                activity = this,
-                manualCheck = true,
-                proLicenseManager = licMgr
-            )
+            updateManager.checkForAppUpdate(this, manualCheck = true)
         })
         gCloud.addView(divider(), lp(MATCH, 1))
 
@@ -1047,6 +1152,7 @@ class MainActivity : AppCompatActivity() {
         panelHost.addView(gCloud, lp(MATCH, WRAP).apply { bottomMargin = dp(12) })
 
         val g1 = settingsGroup()
+        g1.addView(sectionTitle("語音與警示"))
         val tol = s?.voiceEngine?.overspeedToleranceKmh ?: 10
         g1.addView(labeledChips("超速提醒寬限", listOf("不寬限", "+5", "+10"), listOf(0, 5, 10).indexOf(tol).coerceAtLeast(0)) { i ->
             svc?.voiceEngine?.overspeedToleranceKmh = listOf(0, 5, 10)[i]
@@ -1087,6 +1193,7 @@ class MainActivity : AppCompatActivity() {
         panelHost.addView(g1, lp(MATCH, WRAP).apply { bottomMargin = dp(12) })
 
         val g2 = settingsGroup()
+        g2.addView(sectionTitle("顯示與操作"))
         g2.addView(labeledChips("地圖顏色", listOf("自動", "白天", "夜間"), mapModePref) { i ->
             mapModePref = i; applyMapMode()
             openPanel(Panel.NONE); openPanel(Panel.SETTINGS)
@@ -1103,50 +1210,70 @@ class MainActivity : AppCompatActivity() {
         })
         g3.addView(divider(), lp(MATCH, 1))
         g3.addView(actionRow(
-            if (s?.isSimulating == true) "🛣️ 切換／停止模擬試駕" else "🛣️ 模擬試駕（7 條實境路線）",
-            "選擇台中環中路、五楊高架、西濱區間、北宜、雪隧或國道警察駐點實測"
+            if (s?.isSimulating == true) "🛣️ 切換／停止模擬試駕" else "🛣️ 模擬試駕（8 條實境路線）",
+            "選擇台中環中路、五楊高架、西濱區間、北宜、雪隧、國道警察駐點或連續兩支測速實測"
         ) {
             showSimulationPickerDialog()
         })
-        g3.addView(divider(), lp(MATCH, 1))
         panelHost.addView(g3, lp(MATCH, WRAP).apply { bottomMargin = dp(12) })
 
         panelHost.addView(tv(
-            "資料來源：內政部警政署「測速執法設置點」、警察廣播電臺「即時路況」、內政部國土測繪中心「臺灣通用電子地圖」，依政府資料開放授權條款使用。提醒僅供參考，請依現場標誌與交通規則駕駛。",
-            11f, "#64748B"
+            "資料來源：內政部警政署、警察廣播電臺及內政部國土測繪中心。測速接近路段資料 © OpenStreetMap 貢獻者，依 ODbL 授權。請依現場標誌及交通規則駕駛。", 12f, cSub
         ))
     }
 
-    private fun triggerRewardedCloudUpdate() {
+    private fun buildTracePanel() {
+        val g3 = settingsGroup()
+        g3.addView(sectionTitle("行車軌跡", "紀錄只保存在這部手機"))
+        g3.addView(switchRow(
+            "記錄行車軌跡（除錯用）",
+            "開啟時每秒寫入一列 CSV 至本機私有目錄（不上傳雲端），供實車彎道調校",
+            svc?.tripTraceRecorder?.isEnabled ?: false
+        ) {
+            svc?.tripTraceRecorder?.isEnabled = it
+        })
+        g3.addView(divider(), lp(MATCH, 1))
+        g3.addView(actionRow("刪除最近一次軌跡", "刪除此裝置保存的行車紀錄") {
+            val recorder = svc?.tripTraceRecorder ?: return@actionRow
+            AlertDialog.Builder(this)
+                .setMessage("要刪除最近一次行車軌跡嗎？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("刪除") { _, _ ->
+                    val message = if (recorder.deleteLatestTrace()) "已刪除最近一次軌跡" else "無法刪除軌跡"
+                    Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                }
+                .show()
+        })
+        g3.addView(actionRow(
+            "分享最近一次軌跡",
+            "匯出本機記錄的 latest_trip_trace.csv 供重播測試分析"
+        ) {
+            svc?.tripTraceRecorder?.shareLatestTrace(this)
+        })
+        panelHost.addView(g3, lp(MATCH, WRAP))
+        if (svc?.tripTraceRecorder?.hasRecordedTrace() != true) panelHost.addView(tv("目前沒有可分享的軌跡", 13f, cSub))
+    }
+
+    private fun syncRoadData() {
         val s = svc ?: return
-        s.adManager.showRewardedAdForUpdate(
-            activity = this,
-            onRewardEarned = {
-                Toast.makeText(this, "⏳ 已解鎖獎勵！正在從雲端同步最新測速與施工圖資…", Toast.LENGTH_SHORT).show()
-                Thread {
-                    val (_, msg) = s.repository.syncAllCloudData(forceCameras = true)
-                    runOnUiThread {
-                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                        s.recomputeRadarState()
-                        if (panel != Panel.NONE) {
-                            val cur = panel
-                            openPanel(Panel.NONE)
-                            openPanel(cur)
-                        }
-                    }
-                }.start()
-            },
-            onUpgradeProClicked = {
-                s.adManager.licenseManager.showClientActivationDialog(this) {
-                    s.recomputeRadarState()
-                    if (panel != Panel.NONE) {
-                        val cur = panel
-                        openPanel(Panel.NONE)
-                        openPanel(cur)
-                    }
+        if (syncingRoadData) return
+        syncingRoadData = true
+        Toast.makeText(this, "正在同步圖資…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val message = runCatching { s.repository.syncAllCloudData(forceCameras = true).second }
+                .getOrElse { "圖資同步失敗，請再試一次" }
+            runOnUiThread {
+                syncingRoadData = false
+                if (isDestroyed) return@runOnUiThread
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                s.recomputeRadarState()
+                if (panel != Panel.NONE) {
+                    val current = panel
+                    openPanel(Panel.NONE)
+                    openPanel(current)
                 }
             }
-        )
+        }.start()
     }
 
     private fun showGitHubRepoDialog() {
@@ -1161,9 +1288,9 @@ class MainActivity : AppCompatActivity() {
             .setTitle("綁定 GitHub Actions 雲端圖資庫")
             .setMessage("將專案推送至 GitHub 後，GitHub Actions 每 6 小時會自動執行爬蟲更新 cloud_data/。\n填入「帳號/倉庫名」即可透過全球 CDN 極速拉取圖資（留空則直接連內政部警政署與警廣 API）。")
             .setView(input)
-            .setPositiveButton("儲存並看廣告同步") { _, _ ->
+            .setPositiveButton("儲存並同步") { _, _ ->
                 repo.githubRepoSlug = input.text.toString().trim()
-                triggerRewardedCloudUpdate()
+                syncRoadData()
             }
             .setNeutralButton("改回政府API直連") { _, _ ->
                 repo.githubRepoSlug = ""
@@ -1175,7 +1302,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSimulationPickerDialog() {
-        val sv = svc ?: return
+        val sv = svc ?: run {
+            pendingSimulation = true
+            bindRadarService()
+            return
+        }
         val routes = arrayOf(
             "路線 1：台中環中路 / 台74（封閉施工 + 固定測速 60）",
             "路線 2：國道1號五楊高架南下（緩撞車施工 + 測速 100）",
@@ -1183,7 +1314,8 @@ class MainActivity : AppCompatActivity() {
             "路線 4：北宜公路 33K（經常出沒移動測速 40 + 施工）",
             "路線 5：國道5號雪山隧道南下（進洞建議 ➔ 科技執法）",
             "路線 6：國道5號雪山隧道北上（進洞建議 ➔ 科技執法）",
-            "路線 7：國道1號后里避車彎（警車雷射槍超速警戒 110）"
+            "路線 7：國道1號后里避車彎（警察駐點雷射槍警戒 110）",
+            "路線 8：國道1號南下連續兩支（固定測速 110 ➔ 700m 後警察駐點 110）"
         )
         val builder = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("🛣️ 選擇實境模擬試駕路線")
@@ -1203,9 +1335,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun render(s: RadarSnapshot) {
         // 時速表與方位角（僅在行車狀態且超速時才亮紅圈警示）
-        speedTv.text = "${s.speedKmh}"
-        compassTv.text = "🧭 ${s.bearingLabel} ${s.bearingDeg.roundToInt()}°"
+        speedTv.text = s.displayedSpeedKmh?.toString() ?: "—"
+        compassTv.text = if (s.isDeadReckoning) "隧道推估" else "${s.bearingLabel} ${s.bearingDeg.roundToInt()}°"
         val activeDriving = s.isDrivingActive || s.isSimulating
+        val parkedControls = if (activeDriving) View.GONE else View.VISIBLE
+        simulationButton.visibility = parkedControls
+        parkedNavigation.visibility = parkedControls
+        fabNight.visibility = parkedControls
+        if (activeDriving && panel != Panel.NONE) openPanel(Panel.NONE)
         if (s.isOverspeed && activeDriving) {
             speedTv.setTextColor(Color.WHITE)
             speedCircleBg.colors = intArrayOf(color("#F09F1239"), color("#EBE11D48"))
@@ -1219,14 +1356,21 @@ class MainActivity : AppCompatActivity() {
             speedCircleBg.colors = intArrayOf(color("#F50B132B"), color("#EB1E293B"))
             speedCircleBg.setStroke(dp(3), color(if (activeDriving) "#38BDF8" else cLine))
         }
-        val activeLimit = s.nearestCamera?.camera?.speedLimit
+        val activeLimit = s.alertCameras.firstOrNull()?.speedLimit ?: s.nearestCamera?.camera?.speedLimit
             ?: if (s.inIntervalZone && s.intervalSpeedLimit > 0) s.intervalSpeedLimit else null
         limitBadge.visibility = if (activeLimit != null) View.VISIBLE else View.GONE
         activeLimit?.let { limitBadge.text = "$it" }
 
         simPill.visibility = if (s.isSimulating) View.VISIBLE else View.GONE
 
-        if (s.isDrivingActive) {
+        if (s.isSimulating) {
+            startDrivingBtn.text = "結束試駕"
+            startDrivingBtn.background = rounded(cField, 14, cLine, 1)
+            startDrivingBtn.setOnClickListener {
+                svc?.stopDemoSimulation()
+                svc?.stopDrivingMode()
+            }
+        } else if (s.isDrivingActive) {
             startDrivingBtn.text = "⏸️  結束行車"
             startDrivingBtn.background = rounded(cField, 14, cLine, 1)
             startDrivingBtn.setOnClickListener { startDriving() }
@@ -1261,7 +1405,7 @@ class MainActivity : AppCompatActivity() {
             alertDrBadge.visibility = View.GONE
             alertProgressTrack.visibility = View.GONE
             idleChip.visibility = View.VISIBLE
-            idleChip.text = "⏸️ 雷達待命中・點擊下方「開始行車」啟動測速與路況提醒"
+            idleChip.text = if (hasLocationPermission()) "定位已授權・待機" else "尚未開啟定位"
             return
         }
 
@@ -1275,7 +1419,7 @@ class MainActivity : AppCompatActivity() {
             alertIcon.setTextColor(Color.WHITE)
             alertIcon.background = rounded("#0284C7", 14)
             alertDist.text = fmtDist(tunnel.distanceToEntranceMeters)
-            alertType.text = if (tunnel.hasLaneRecommendation) "即將進雪隧 · 建議走${tunnel.recommendedLaneName}" else "雪隧 · 暫無即時資料"
+            alertType.text = if (tunnel.hasLaneRecommendation) "即將進雪隧 · 建議走${tunnel.recommendedLaneName}" else "雪隧 · ${tunnel.unavailableMessage}"
             alertType.setTextColor(color("#38BDF8"))
             val innerSpd = tunnel.innerSpeedKmh?.let { "${it}km/h" } ?: "--"
             val outerSpd = tunnel.outerSpeedKmh?.let { "${it}km/h" } ?: "--"
@@ -1337,11 +1481,11 @@ class MainActivity : AppCompatActivity() {
             alertDrBadge.visibility = View.GONE
             alertProgressTrack.visibility = View.GONE
             idleChip.visibility = View.VISIBLE
-            val isPro = svc?.adManager?.isProMember == true
-            idleChip.text = if (isPro) {
-                "✓ 路況良好・👑 Pro 自動同步 (${s.totalCamerasCount} 測速 / ${s.totalActiveEventsCount} 路況)"
-            } else {
-                "✓ 路況良好・🎬 點此看短片更新圖資 (${s.totalCamerasCount} 測速 / ${s.totalActiveEventsCount} 路況)"
+            idleChip.text = when {
+                s.isSimulating -> "模擬行車中"
+                ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED -> "概略定位・警示精度有限"
+                !s.hasLocationFix -> "定位中"
+                else -> "警示監測中"
             }
             return
         }
@@ -1372,7 +1516,11 @@ class MainActivity : AppCompatActivity() {
                 alertProgressTrack.visibility = View.GONE
             }
         } else if (cam != null) {
+            val firstGroup = s.alertCameras.firstOrNull()
+            val secondGroup = s.alertCameras.getOrNull(1)
             val c = cam.camera
+            val primaryLimit = firstGroup?.speedLimit ?: c.speedLimit
+            val primaryLabel = firstGroup?.typeLabel ?: if (c.type == CameraType.HOTSPOT) "警察駐點" else c.type.label
             val isHotspot = c.type == CameraType.HOTSPOT
             val hot = when {
                 s.isOverspeed -> cRed
@@ -1381,22 +1529,33 @@ class MainActivity : AppCompatActivity() {
             }
             alertDrBadge.visibility = if (s.isDeadReckoning) View.VISIBLE else View.GONE
             alertCardBg.setStroke(dp(2), color(hot))
-            alertIcon.text = "${c.speedLimit}"
+            alertIcon.text = "$primaryLimit"
             alertIcon.setTextColor(if (isHotspot) color("#C2410C") else color("#111111"))
             val iconBorder = if (isHotspot) "#EA580C" else "#E5383B"
             val iconBg = if (isHotspot) "#FFF7ED" else "#FFFFFF"
             alertIcon.background = oval(iconBg, iconBorder, 5)
             alertDist.text = fmtDist(cam.distanceMeters)
-            alertType.text = if (s.isOverspeed) "超速！請減速" else c.type.label
+            alertType.text = if (s.isOverspeed) "超速！請減速" else primaryLabel
             alertType.setTextColor(color(hot))
-            alertTitle.text = if (s.inIntervalZone) "區間平均 ${s.intervalAvgSpeedKmh} km/h" else "速限 ${c.speedLimit} 公里"
+            alertTitle.text = if (s.inIntervalZone) "區間平均 ${s.intervalAvgSpeedKmh} km/h" else "速限 $primaryLimit 公里"
             alertDesc.text = "${c.city}${c.region} ${c.address}"
             alertCard.setOnClickListener {
                 if (mapReady) webView.evaluateJavascript("window.focusPoint(${c.lat},${c.lng});", null)
             }
-            if (ev != null) {
+            if (secondGroup != null) {
+                val secIcon = when (secondGroup.primaryCamera.type) {
+                    CameraType.HOTSPOT -> "🚔"
+                    CameraType.INTERVAL -> "⏱️"
+                    else -> "📸"
+                }
+                val secDist = secondGroup.distanceMeters.roundToInt().coerceAtLeast(0)
+                alertSecondary.visibility = View.VISIBLE
+                alertSecondary.text = "接著 ▸ $secIcon ${secondGroup.typeLabel} ${secDist}m・限 ${secondGroup.speedLimit}"
+                alertSecondary.setTextColor(color(if (secondGroup.speedLimit < primaryLimit) "#FBBF24" else "#CBD5E1"))
+            } else if (ev != null) {
                 alertSecondary.visibility = View.VISIBLE
                 alertSecondary.text = "接著：${fmtDist(ev.distanceMeters)} ${sevLabel(ev.event.severity)}・${ev.event.roadName}"
+                alertSecondary.setTextColor(color(cSub))
             } else alertSecondary.visibility = View.GONE
             if (s.inIntervalZone) {
                 setAlertProgress(s.intervalProgressFraction, if (s.isOverspeed) cRed else "#A855F7")
@@ -1462,10 +1621,14 @@ class MainActivity : AppCompatActivity() {
     // =====================================================================
     // 動作
     // =====================================================================
+    private fun updateMapControlInset() {
+        if (mapReady) webView.evaluateJavascript("window.setControlInset($mapBottomInsetDp);", null)
+    }
+
     private fun applyMapMode() {
         val night = isNightNow()
         if (mapReady) webView.evaluateJavascript("window.setNight($night);", null)
-        fabNight.text = when (mapModePref) { 1 -> "☀️"; 2 -> "🌙"; else -> "🌗" }
+        fabNight.text = when (mapModePref) { 1 -> "白天"; 2 -> "夜間"; else -> "日夜" }
     }
 
     private fun cycleMapMode() {
@@ -1483,7 +1646,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun styleVoiceFab() {
         val on = svc?.voiceEngine?.isVoiceEnabled ?: true
-        fabVoice.text = if (on) "🔊" else "🔇"
+        fabVoice.text = if (on) "語音" else "靜音"
+        fabVoice.contentDescription = if (on) "語音已開啟，點兩下靜音" else "語音已靜音，點兩下開啟"
         fabVoice.background = if (on) oval("#F2111827", cLine, 1) else oval("#7F1D1D", "#FCA5A5", 1)
     }
 
@@ -1494,16 +1658,28 @@ class MainActivity : AppCompatActivity() {
 
     private fun startDriving() {
         if (!hasLocationPermission()) {
+            pendingDriveStart = true
             requestPermissionsIfNeeded()
             return
         }
-        val s = svc ?: return
+        startRadarService()
+        val s = svc ?: run {
+            pendingDriveStart = true
+            return
+        }
         if (s.isDrivingActive) {
             s.stopDrivingMode()
             Toast.makeText(this, "已結束行車，進入待命靜音模式", Toast.LENGTH_SHORT).show()
             return
         }
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !getPreferences(MODE_PRIVATE).getBoolean("notification_prompted", false)) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("notification_prompted", true).apply()
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2002)
+            return
+        }
         val options = arrayOf(
             "🛡️ 啟動本機雷達提醒 (維持在此畫面)",
             "🗺️ 搭配 Google Maps (啟動懸浮窗提醒)"
@@ -1576,13 +1752,5 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    inner class MapBridge {
-        @JavascriptInterface
-        fun onFollowChanged(v: String) {
-            runOnUiThread {
-                following = v == "true"
-                styleRecenterFab()
-            }
-        }
-    }
+
 }

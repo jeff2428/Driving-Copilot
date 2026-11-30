@@ -1,5 +1,6 @@
 package tw.roadguard.aegis.service
 
+import tw.roadguard.aegis.model.CameraAlertGroup
 import tw.roadguard.aegis.model.CameraType
 import tw.roadguard.aegis.model.SpeedCamera
 import java.util.Locale
@@ -170,6 +171,25 @@ internal object CameraAlertPolicy {
         val speedStr = if (camera.speedLimit > 0) "，速限 ${camera.speedLimit} 公里" else ""
         return "${prefix}前方 $meters 公尺，$kind$speedStr$warning"
     }
+
+    /**
+     * TASK-MULTI-03：兩支測速群組同時出現時的合併語音句型（O-12）。
+     *  - 速限相同：「注意，前方連續兩處取締，速限 100：400 公尺固定測速，700 公尺警察駐點。」
+     *  - 速限不同：「注意，前方連續兩處取締：400 公尺固定測速，速限 110；700 公尺警察駐點，速限 90。」
+     *  - 超速時開頭改為「警告！您已超速，」。
+     */
+    fun combinedMessage(first: CameraAlertGroup, second: CameraAlertGroup, isOver: Boolean): String {
+        val m1 = ((first.distanceMeters / 50).toInt() * 50).coerceAtLeast(50)
+        val m2 = ((second.distanceMeters / 50).toInt() * 50).coerceAtLeast(50)
+        val d1 = spokenDistance(m1)
+        val d2 = spokenDistance(m2)
+        val prefix = if (isOver) "警告！您已超速，" else "注意，"
+        return if (first.speedLimit == second.speedLimit) {
+            "${prefix}前方連續兩處取締，速限 ${first.speedLimit}：$d1${first.typeLabel}，$d2${second.typeLabel}。"
+        } else {
+            "${prefix}前方連續兩處取締：$d1${first.typeLabel}，速限 ${first.speedLimit}；$d2${second.typeLabel}，速限 ${second.speedLimit}。"
+        }
+    }
 }
 
 /**
@@ -202,6 +222,18 @@ internal class CameraAlertTracker {
         if (stage <= (stages[camera.id] ?: 0)) return 0
         stages[camera.id] = stage
         return stage
+    }
+
+    fun currentStage(cameraId: String): Int = stages[cameraId] ?: 0
+
+    /**
+     * TASK-MULTI-03：第一組播報合併語音時，將第二組標記為已播第一階段（之後只再播第二階段，不重複）。
+     */
+    fun markStage1Announced(cameraId: String, distanceMeters: Double) {
+        stages.compute(cameraId) { _, prev -> maxOf(prev ?: 0, 1) }
+        distances[cameraId] = distanceMeters
+        minDistances[cameraId] = minOf(minDistances[cameraId] ?: distanceMeters, distanceMeters)
+        increases[cameraId] = 0
     }
 
     /** 清除單一測速點的播報記憶（確認通過並離開後、或不重複提醒記憶到期時呼叫）。 */

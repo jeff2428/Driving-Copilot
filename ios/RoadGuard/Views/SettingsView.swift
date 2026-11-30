@@ -24,7 +24,7 @@ public struct SettingsView: View {
         NavigationView {
             Form {
                 // 語音與播報偏好
-                Section(header: Text("語音與警報設定")) {
+                Section(header: Text("語音與警示")) {
                     Toggle("語音播報總開關", isOn: $voiceEnabled)
                         .onChange(of: voiceEnabled) { val in
                             voiceEngine.isVoiceEnabled = val
@@ -57,7 +57,7 @@ public struct SettingsView: View {
                 }
 
                 // 雲端圖資與自動更新
-                Section(header: Text("圖資與雲端同步 (GitHub CDN / 警政署)")) {
+                Section(header: Text("圖資與更新")) {
                     Toggle("每日自動更新最新圖資", isOn: $autoDailyUpdate)
                         .onChange(of: autoDailyUpdate) { val in
                             repository.autoDailyUpdateEnabled = val
@@ -119,9 +119,14 @@ public struct SettingsView: View {
                         Text(repository.lastCameraSyncDateStr)
                             .foregroundColor(.secondary)
                     }
+                    HStack {
+                        Text("路況來源時間")
+                        Spacer()
+                        Text(repository.lastSyncTimeStr).foregroundColor(.secondary)
+                    }
 
                     HStack {
-                        Text("最後更新通道")
+                        Text("圖資來源")
                         Spacer()
                         Text(repository.lastSyncChannelStr)
                             .foregroundColor(.secondary)
@@ -133,7 +138,7 @@ public struct SettingsView: View {
                     HStack {
                         Text("App 版本")
                         Spacer()
-                        Text("v2.0.17 (iOS Native)")
+                        Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
                             .foregroundColor(.secondary)
                     }
                     Text("本系統測速照相取自政府警政署開放資料，施工與路況取自警廣與交通部高公局。雪山隧道車道數據取自交通資料庫。行車請遵守標誌與標線速限，安全第一。")
@@ -158,6 +163,7 @@ public struct SettingsView: View {
     }
 
     private func performCloudSync() {
+        guard !isSyncing else { return }
         isSyncing = true
         syncStatusMessage = nil
         Task {

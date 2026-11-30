@@ -338,4 +338,37 @@ class CameraAlertPolicyTest {
         assertEquals(1, tracker.update(cam, 950.0, 100))
         assertEquals(2, tracker.update(cam, 390.0, 100))
     }
+
+    @Test fun combinedMessageCoversSameLimitDifferentLimitOverspeedAndMarksSecondStage1() {
+        val camA = camera(CameraType.FIXED, "國道一號南向100公里", 100).copy(id = "C-00000001")
+        val camB = camera(CameraType.HOTSPOT, "國道一號南下100.7K避車彎", 100).copy(id = "C-00000002")
+        val groupA100 = tw.roadguard.aegis.model.CameraAlertGroup(camA, listOf(camA.id), 400.0, 0.0, 100, "固定測速")
+        val groupB100 = tw.roadguard.aegis.model.CameraAlertGroup(camB, listOf(camB.id), 700.0, 0.0, 100, "警察駐點")
+
+        // 1. 速限相同句型
+        assertEquals(
+            "注意，前方連續兩處取締，速限 100：400 公尺固定測速，700 公尺警察駐點。",
+            CameraAlertPolicy.combinedMessage(groupA100, groupB100, isOver = false)
+        )
+
+        // 2. 速限不同句型
+        val groupA110 = groupA100.copy(speedLimit = 110)
+        val groupB90 = groupB100.copy(speedLimit = 90)
+        assertEquals(
+            "注意，前方連續兩處取締：400 公尺固定測速，速限 110；700 公尺警察駐點，速限 90。",
+            CameraAlertPolicy.combinedMessage(groupA110, groupB90, isOver = false)
+        )
+
+        // 3. 超速句型
+        assertEquals(
+            "警告！您已超速，前方連續兩處取締，速限 100：400 公尺固定測速，700 公尺警察駐點。",
+            CameraAlertPolicy.combinedMessage(groupA100, groupB100, isOver = true)
+        )
+
+        // 4. 第二組標記已播第一階段後，不重複播報第一階段，進入第二階段才播報 stage 2
+        val tracker = CameraAlertTracker()
+        tracker.markStage1Announced(camB.id, 700.0)
+        assertEquals(0, tracker.update(camB, 600.0, 100))
+        assertEquals(2, tracker.update(camB, 380.0, 100))
+    }
 }

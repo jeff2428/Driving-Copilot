@@ -23,14 +23,47 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Install PyOsmium for OSM Approach Path Builder
+        run: pip install "osmium>=3.7.0"
+
+      - name: Compute Weekly Cache Key for Taiwan OSM PBF
+        id: osm_week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Geofabrik Taiwan OSM PBF (Weekly)
+        uses: actions/cache@v4
+        with:
+          path: /tmp/osm_cache
+          key: taiwan-osm-pbf-${{ steps.osm_week.outputs.week }}
+
       - name: Run Taiwan Open Data Crawler & Cleaner
         run: python3 scripts/update_taiwan_road_data.py
+
+      - name: Build OpenStreetMap Camera Approach Paths (Non-blocking)
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/osm_cache
+          if [ ! -s /tmp/osm_cache/taiwan-latest.osm.pbf ]; then
+            curl -fL --retry 3 -o /tmp/osm_cache/taiwan-latest.osm.pbf https://download.geofabrik.de/asia/taiwan-latest.osm.pbf
+          fi
+          python3 scripts/build_approach_paths.py \
+            --osm /tmp/osm_cache/taiwan-latest.osm.pbf \
+            --cameras cloud_data/taiwan_cameras_latest.json \
+            --manifest cloud_data/manifest.json \
+            --output cloud_data/camera_approach_paths.json \
+            --report cloud_data/approach_paths_report.md
+          if [ -s cloud_data/camera_approach_paths.json ]; then
+            cp cloud_data/camera_approach_paths.json app/src/main/assets/camera_approach_paths_seed.json
+          fi
 
       - name: Commit & Push Updated Cloud Data
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add cloud_data/ app/src/main/assets/taiwan_cameras_seed.csv app/src/main/assets/taiwan_road_events_seed.json app/src/main/assets/cloud_manifest.json
+          git add cloud_data/ app/src/main/assets/taiwan_cameras_seed.csv app/src/main/assets/taiwan_road_events_seed.json app/src/main/assets/cloud_manifest.json ios/RoadGuard/Resources/cloud_manifest.json ios/RoadGuard/Resources/taiwan_cameras_seed.csv ios/RoadGuard/Resources/taiwan_road_events_seed.json
+          if [ -f app/src/main/assets/camera_approach_paths_seed.json ]; then
+            git add app/src/main/assets/camera_approach_paths_seed.json
+          fi
           if git diff --staged --quiet; then
             echo "圖資無變動，略過 Commit"
           else

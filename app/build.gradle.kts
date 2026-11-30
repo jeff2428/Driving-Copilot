@@ -25,9 +25,11 @@ val versionProps = Properties().apply {
 val appVersionCode = (versionProps.getProperty("VERSION_CODE") ?: "3").toInt()
 val appVersionName = versionProps.getProperty("VERSION_NAME") ?: "2.0.1"
 
-val proPublicKey = providers.environmentVariable("ROADGUARD_PRO_PUBLIC_KEY").orElse("").get()
-require(proPublicKey.matches(Regex("[A-Za-z0-9+/=]*"))) { "ROADGUARD_PRO_PUBLIC_KEY must be Base64 SPKI" }
 val releaseStore = providers.environmentVariable("ROADGUARD_KEYSTORE").orNull
+
+val hasReleaseSigning = !releaseStore.isNullOrBlank() &&
+    listOf("ROADGUARD_STORE_PASSWORD", "ROADGUARD_KEY_ALIAS", "ROADGUARD_KEY_PASSWORD")
+        .all { !System.getenv(it).isNullOrBlank() }
 
 android {
     namespace = "tw.roadguard.aegis"
@@ -36,17 +38,12 @@ android {
     defaultConfig {
         applicationId = "tw.roadguard.aegis"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = providers.gradleProperty("roadguard.targetSdk").map(String::toInt).getOrElse(34)
         versionCode = appVersionCode
         versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "PRO_PUBLIC_KEY", "\"" + proPublicKey + "\"")
     }
 
-    buildFeatures { buildConfig = true }
-    val hasReleaseSigning = !releaseStore.isNullOrBlank() &&
-        listOf("ROADGUARD_STORE_PASSWORD", "ROADGUARD_KEY_ALIAS", "ROADGUARD_KEY_PASSWORD")
-            .all { !System.getenv(it).isNullOrBlank() }
     if (hasReleaseSigning) {
         signingConfigs {
             create("production") {
@@ -60,11 +57,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("production")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("production")
         }
         debug {
             applicationIdSuffix = ""
@@ -81,11 +74,16 @@ android {
     }
 }
 
+tasks.matching { it.name in setOf("assembleRelease", "bundleRelease", "packageRelease") }.configureEach {
+    doFirst {
+        check(hasReleaseSigning) { "Production signing credentials are required for release builds." }
+    }
+}
+
 dependencies {
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("junit:junit:4.13.2")
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
-    implementation("com.google.android.gms:play-services-ads:23.6.0")
 }

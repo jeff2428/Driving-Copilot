@@ -418,6 +418,100 @@ content += f"""\t\t{proj_config_list_id} /* Build configuration list for PBXProj
 }}
 """
 
+
+# Auxiliary targets use source-root paths for files shared with the app and Android.
+def add_target(name, product_ext, file_type, product_type, sources, settings, resources=()):
+    ids = {key: gen_id(f"{name}.{key}") for key in
+           ("Target", "Product", "Sources", "Resources", "Configurations", "Debug", "Release")}
+    objects = []
+    phases = []
+    for phase, files in (("Sources", sources), ("Resources", resources)):
+        if not files:
+            continue
+        phases.append(ids[phase])
+        builds = []
+        for path in files:
+            ref = gen_id("ExtraFileRef." + path)
+            if f"{ref} = " not in content and not any(line.startswith(ref + " = ") for line in objects):
+                kind = "sourcecode.swift" if path.endswith(".swift") else "text"
+                objects.append(f'{ref} = {{isa = PBXFileReference; lastKnownFileType = {kind}; path = "{path}"; sourceTree = SOURCE_ROOT; }};')
+            build = gen_id(f"{name}.{phase}.{path}")
+            builds.append(build)
+            objects.append(f"{build} = {{isa = PBXBuildFile; fileRef = {ref}; }};")
+        objects.append(f"{ids[phase]} = {{isa = PBX{phase}BuildPhase; buildActionMask = 2147483647; files = ({', '.join(builds)}); runOnlyForDeploymentPostprocessing = 0; }};")
+    objects.append(f'{ids["Product"]} = {{isa = PBXFileReference; explicitFileType = {file_type}; path = {name}.{product_ext}; sourceTree = BUILT_PRODUCTS_DIR; }};')
+    for configuration in ("Debug", "Release"):
+        objects.append(
+            f"{ids[configuration]} = {{isa = XCBuildConfiguration; name = {configuration}; "
+            f'buildSettings = {{ PRODUCT_NAME = "{name}"; SWIFT_VERSION = 5.0; CODE_SIGNING_ALLOWED = NO; '
+            f'{settings} }}; }};'
+        )
+    objects.append(
+        f'{ids["Configurations"]} = {{isa = XCConfigurationList; buildConfigurations = ({ids["Debug"]}, {ids["Release"]}); '
+        'defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };'
+    )
+    dependency = ""
+    if product_ext == "xctest":
+        dependency = gen_id(name + ".AppDependency")
+        objects.append(f"{dependency} = {{isa = PBXTargetDependency; target = {target_id}; }};")
+    objects.append(
+        f'{ids["Target"]} = {{isa = PBXNativeTarget; name = {name}; productName = {name}; productType = "{product_type}"; '
+        f'productReference = {ids["Product"]}; buildConfigurationList = {ids["Configurations"]}; '
+        f'buildPhases = ({", ".join(phases)}); buildRules = (); dependencies = ({dependency}); }};'
+    )
+    return ids, objects
+
+
+shared_attributes = "RoadGuardLiveActivity/RoadGuardActivityAttributes.swift"
+widget_ids, widget_objects = add_target(
+    "RoadGuardLiveActivity", "appex", "wrapper.app-extension", "com.apple.product-type.app-extension",
+    (shared_attributes, "RoadGuardLiveActivity/RoadGuardLiveActivity.swift"),
+    'PRODUCT_BUNDLE_IDENTIFIER = tw.roadguard.aegis.live; APPLICATION_EXTENSION_API_ONLY = YES; '
+    'SKIP_INSTALL = YES; INFOPLIST_FILE = RoadGuardLiveActivity/Info.plist; '
+    'MARKETING_VERSION = 2.0.17; CURRENT_PROJECT_VERSION = 19; TARGETED_DEVICE_FAMILY = "1,2";',
+)
+test_ids, test_objects = add_target(
+    "RoadGuardTests", "xctest", "wrapper.cfbundle", "com.apple.product-type.bundle.unit-test",
+    ("RoadGuardTests/RouteReplayTests.swift",),
+    'PRODUCT_BUNDLE_IDENTIFIER = tw.roadguard.aegis.tests; GENERATE_INFOPLIST_FILE = YES; '
+    'TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RoadGuard.app/RoadGuard"; BUNDLE_LOADER = "$(TEST_HOST)";',
+    ("../tests/fixtures/alert-replay.csv",),
+)
+attributes_ref = gen_id("ExtraFileRef." + shared_attributes)
+attributes_build = gen_id("RoadGuard.App.SharedAttributes")
+embed = gen_id("RoadGuard.EmbedExtensions")
+embed_build = gen_id("RoadGuard.EmbedWidget")
+dependency = gen_id("RoadGuard.WidgetDependency")
+content = content.replace(
+    f"\t\t\t\t{src_build_files.strip().splitlines()[0]}",
+    f"\t\t\t\t{attributes_build},\n\t\t\t\t{src_build_files.strip().splitlines()[0]}",
+    1,
+)
+content = content.replace(
+    f"{resources_phase_id} /* Resources */,\n\t\t\t);",
+    f"{resources_phase_id} /* Resources */,\n\t\t\t\t{embed},\n\t\t\t);",
+    1,
+)
+content = content.replace("dependencies = (\n\t\t\t);", f"dependencies = ({dependency});", 1)
+content = content.replace(
+    f"{target_id} /* RoadGuard */,\n\t\t\t);",
+    f'{target_id} /* RoadGuard */,\n\t\t\t\t{widget_ids["Target"]},\n\t\t\t\t{test_ids["Target"]},\n\t\t\t);',
+    1,
+)
+content = content.replace(
+    f"{app_product_id} /* RoadGuard.app */,\n\t\t\t);",
+    f'{app_product_id} /* RoadGuard.app */,\n\t\t\t\t{widget_ids["Product"]},\n\t\t\t\t{test_ids["Product"]},\n\t\t\t);',
+    1,
+)
+objects = widget_objects + test_objects + [
+    f"{attributes_build} = {{isa = PBXBuildFile; fileRef = {attributes_ref}; }};",
+    f'{embed_build} = {{isa = PBXBuildFile; fileRef = {widget_ids["Product"]}; settings = {{ATTRIBUTES = (RemoveHeadersOnCopy); }}; }};',
+    f'{embed} = {{isa = PBXCopyFilesBuildPhase; name = "Embed App Extensions"; dstPath = ""; dstSubfolderSpec = 13; '
+    f'buildActionMask = 2147483647; files = ({embed_build}); runOnlyForDeploymentPostprocessing = 0; }};',
+    f'{dependency} = {{isa = PBXTargetDependency; target = {widget_ids["Target"]}; }};',
+]
+content = content.replace("/* End XCConfigurationList section */", "/* End XCConfigurationList section */\n\n\t\t" + "\n\t\t".join(objects))
+
 out_dir = "ios/RoadGuard.xcodeproj"
 os.makedirs(out_dir, exist_ok=True)
 out_path = os.path.join(out_dir, "project.pbxproj")

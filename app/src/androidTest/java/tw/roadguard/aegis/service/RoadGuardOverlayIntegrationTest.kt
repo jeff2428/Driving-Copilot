@@ -32,8 +32,12 @@ class RoadGuardOverlayIntegrationTest {
     private var originalVoice = true
     private var originalHotspot = true
     private var originalPassChime = true
+    private var originalAutoUpdate = true
+    private val preferences get() = context.getSharedPreferences("roadguard_cloud_prefs", Context.MODE_PRIVATE)
 
     @Before fun bindService() {
+        originalAutoUpdate = preferences.getBoolean("auto_daily_update", true)
+        preferences.edit().putBoolean("auto_daily_update", false).commit()
         instrumentation.uiAutomation.executeShellCommand("cmd statusbar collapse").close()
         activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         val connected = CountDownLatch(1)
@@ -46,8 +50,8 @@ class RoadGuardOverlayIntegrationTest {
         }
         assertTrue(context.bindService(Intent(context, RoadGuardService::class.java), connection!!, Context.BIND_AUTO_CREATE))
         assertTrue("Service did not bind", connected.await(10, TimeUnit.SECONDS))
-        val deadline = SystemClock.uptimeMillis() + 20_000
-        while (service.repository.lastSyncTimeStr == "載入中..." && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(50)
+        val deadline = SystemClock.uptimeMillis() + 60_000
+        while (service.repository.lastSyncTimeStr == "載入中..." && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(100)
         assertNotEquals("Local road data did not finish loading", "載入中...", service.repository.lastSyncTimeStr)
         instrumentation.waitForIdleSync()
         onMain {
@@ -82,6 +86,7 @@ class RoadGuardOverlayIntegrationTest {
         connection?.let { context.unbindService(it) }
         context.stopService(Intent(context, RoadGuardService::class.java))
         instrumentation.waitForIdleSync()
+        preferences.edit().putBoolean("auto_daily_update", originalAutoUpdate).commit()
     }
 
     @Test fun overlayShowsFreewayCameraAtDrivingSpeedAndClearsAfterPassing() {
@@ -119,10 +124,14 @@ class RoadGuardOverlayIntegrationTest {
         }
         instrumentation.waitForIdleSync()
         onMain {
+            assertEquals(cam.id, service.latestSnapshot.nearestCamera?.camera?.id)
             assertEquals("前方 400 公尺", overlay().cameraDistanceText.text.toString())
-            service.currentLat = cam.lat - 100.0 / 111194.9266
+            service.currentLat = cam.lat - 10.0 / 111194.9266
             service.recomputeRadarState()
-            service.currentLat = cam.lat + 30.0 / 111194.9266
+            service.currentLat = cam.lat + 25.0 / 111194.9266
+            service.recomputeRadarState()
+            assertEquals("One sample behind the sign is insufficient", cam.id, service.latestSnapshot.nearestCamera?.camera?.id)
+            service.currentLat = cam.lat + 45.0 / 111194.9266
             service.recomputeRadarState()
             assertNull("Passed camera should clear", service.latestSnapshot.nearestCamera)
             service.currentLat = 24.1605

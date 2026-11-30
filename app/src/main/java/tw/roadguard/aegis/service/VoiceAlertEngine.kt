@@ -256,21 +256,51 @@ class VoiceAlertEngine(context: Context) : TextToSpeech.OnInitListener {
      * 神盾測速照相兩階段語音預警（依道路速限與車速動態調整預警距離，並檢查是否正在接近中）
      */
     fun checkAndAnnounceCamera(camera: SpeedCamera, distanceMeters: Double, currentSpeedKmh: Int) {
+        val group = tw.roadguard.aegis.model.CameraAlertGroup(
+            primaryCamera = camera,
+            memberIds = listOf(camera.id),
+            distanceMeters = distanceMeters,
+            relativeAngleDeg = 0.0,
+            speedLimit = camera.speedLimit,
+            typeLabel = CameraAlertQueue.displayTypeLabel(camera.type)
+        )
+        checkAndAnnounceCameraGroups(listOf(group), currentSpeedKmh)
+    }
+
+    /**
+     * TASK-MULTI-03：支援單支與連續兩支測速群組的語音播報與第二組階段記憶連動。
+     */
+    fun checkAndAnnounceCameraGroups(groups: List<tw.roadguard.aegis.model.CameraAlertGroup>, currentSpeedKmh: Int) {
         if (!isVoiceEnabled) return
+        val first = groups.firstOrNull() ?: return
+        val camera = first.primaryCamera
         if (camera.type == CameraType.HOTSPOT && !isHotspotAlertEnabled) return
 
-        val stage = cameraAlertTracker.update(camera, distanceMeters, currentSpeedKmh) ?: return
+        val second = groups.getOrNull(1)?.takeIf {
+            it.primaryCamera.type != CameraType.HOTSPOT || isHotspotAlertEnabled
+        }
+        val wasFirstUnannounced = cameraAlertTracker.currentStage(camera.id) == 0
+        val stage = cameraAlertTracker.update(camera, first.distanceMeters, currentSpeedKmh) ?: return
+        val effectiveLimit = CameraAlertQueue.effectiveSpeedLimit(groups, currentSpeedKmh) ?: first.speedLimit
+        val isOver = currentSpeedKmh > (effectiveLimit + overspeedToleranceKmh)
         val overspeedBeepDist = CameraAlertPolicy.thresholds(camera, currentSpeedKmh).beepMeters
+
         if (stage > 0) {
-            val isOver = currentSpeedKmh > (camera.speedLimit + overspeedToleranceKmh)
-            val msg = CameraAlertPolicy.message(camera, stage, distanceMeters, isOver)
-            speakNow(msg, urgentTone = isOver)
+            val msg = if (wasFirstUnannounced && second != null) {
+                second.memberIds.forEach { id ->
+                    cameraAlertTracker.markStage1Announced(id, second.distanceMeters)
+                }
+                CameraAlertPolicy.combinedMessage(first, second, isOver)
+            } else {
+                CameraAlertPolicy.message(camera.copy(speedLimit = first.speedLimit), stage, first.distanceMeters, isOver)
+            }
+            speakNow(msg, urgentTone = isOver, flushQueue = isOver)
         }
 
         // 若持續超速且在近距離內，每 4.5 秒發出神盾急促超速音
         val now = System.currentTimeMillis()
-        if (currentSpeedKmh > (camera.speedLimit + overspeedToleranceKmh) &&
-            distanceMeters <= overspeedBeepDist &&
+        if (isOver &&
+            first.distanceMeters <= overspeedBeepDist &&
             now - lastOverspeedBeepTime > 4500L
         ) {
             lastOverspeedBeepTime = now
@@ -339,7 +369,7 @@ class VoiceAlertEngine(context: Context) : TextToSpeech.OnInitListener {
         if (!force && !isTunnelLaneAlertEnabled) return
 
         val speed = if (advice.recommendedLane == "inner") advice.innerSpeedKmh else advice.outerSpeedKmh
-        val tunnelMin = advice.tunnelTravelMin?.let { kotlin.math.round(it).toInt() } ?: 9
+        val tunnelMin = advice.tunnelTravelMin?.let { kotlin.math.round(it).toInt() }
 
         val builder = StringBuilder()
         builder.append("即將進入雪山隧道${advice.directionLabel}。")
@@ -352,7 +382,7 @@ class VoiceAlertEngine(context: Context) : TextToSpeech.OnInitListener {
             builder.append("目前兩線車速相當，建議行駛${advice.recommendedLaneName}。")
         }
 
-        if (speed != null && speed > 0) {
+        if (speed != null && speed > 0 && tunnelMin != null) {
             builder.append("平均時速約 $speed 公里，預估 $tunnelMin 分鐘通過。")
         }
 

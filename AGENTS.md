@@ -67,9 +67,9 @@
 ## 4. 專案狀態追蹤區 (State Tracking)
 *(AI 每次回覆前，應先讀取此處以確認當前上下文；階段轉換時，AI 應主動要求我更新此處)*
 
-- **Current Phase**: `Phase 5: 審查與驗收 (APPROVED) -> 準備發布上傳更新`
-- **Active Task**: `TASK-COCKPIT-02 完成 (科技座艙玻璃擬態美化、懸浮膠囊進度條/隧道推估/一鍵靜音與效能優化，全數 7 項任務皆已 PASS)`
-- **Last Verified Command**: `make.bat check (PASS: 31 Python + 36 Android Unit Tests, Parity, Swift Validation, Exit Code 0)`
+- **Current Phase**: `Phase 4: 實作迴圈 (OpenStreetMap 接近路段、彎道鎖定與兩支同時提醒)`
+- **Active Task**: `TASK-HOT-02, TASK-CURVE-01/03/04/05, TASK-OSM-00~05, TASK-MULTI-01~05 完成 (分支 batch1-curve-lock)`
+- **Last Verified Command**: `make.bat check (PASS: 36 Python + 66 Android Unit Tests, Parity, Swift Validation, Exit Code 0)`
 - **Blockers**: `無`
 
 ---

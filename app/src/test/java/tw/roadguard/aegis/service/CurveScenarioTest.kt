@@ -2,10 +2,14 @@ package tw.roadguard.aegis.service
 
 import org.junit.Assert.*
 import org.junit.Test
+import tw.roadguard.aegis.data.ApproachPathRepository
+import tw.roadguard.aegis.data.ApproachPathRepository.ApproachPath
+import tw.roadguard.aegis.data.ApproachPathRepository.ApproachPathIndex
 import tw.roadguard.aegis.model.CameraType
 import tw.roadguard.aegis.model.SpeedCamera
 import tw.roadguard.aegis.service.CameraLockTracker.EndReason
 import tw.roadguard.aegis.service.SyntheticRoad.Segment
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -223,5 +227,271 @@ class CurveScenarioTest {
         tracker.lock(a, CameraLockTracker.Observation.straight(700.0, 3.0), 0L)
         tracker.lock(b, CameraLockTracker.Observation.straight(300.0, 3.0), 0L)
         assertEquals("B", tracker.primary()!!.camera.id)
+    }
+
+    // ========================================================================
+    // TASK-OSM-04：以 OpenStreetMap 接近路段重跑第 11 節 9 個情境
+    // ========================================================================
+
+    private val baseLat = 25.00000
+    private val baseLng = 121.50000
+    private val metersPerDegLat = 111194.9266
+    private val metersPerDegLng = metersPerDegLat * cos(Math.toRadians(baseLat))
+
+    private fun xyToLatLng(x: Double, y: Double): Pair<Double, Double> =
+        (baseLat + y / metersPerDegLat) to (baseLng + x / metersPerDegLng)
+
+    private fun buildSyntheticApproachPath(
+        cameraKey: String,
+        road: SyntheticRoad,
+        cameraS: Double,
+        upstreamLengthM: Double = 1300.0,
+        offsetX: Double = 0.0,
+        offsetY: Double = 0.0,
+        reverseDirection: Boolean = false
+    ): ApproachPath {
+        val startS = (cameraS - upstreamLengthM).coerceAtLeast(0.0)
+        val step = 20.0
+        val sValues = ArrayList<Double>()
+        var cur = startS
+        while (cur < cameraS) {
+            sValues.add(cur)
+            cur += step
+        }
+        sValues.add(cameraS)
+        val orderedS = if (reverseDirection) sValues.reversed() else sValues
+        val latLngPts = orderedS.map { s ->
+            val p = road.at(s)
+            xyToLatLng(p.x + offsetX, p.y + offsetY)
+        }
+        return ApproachPathRepository.createApproachPath(
+            cameraKey = cameraKey,
+            travelBearing = if (reverseDirection) 180 else 0,
+            roadClass = "motorway",
+            roadRef = "合成道路",
+            isBridge = false,
+            lengthM = (cameraS - startS).toInt(),
+            snapDistM = 0.5,
+            points = latLngPts
+        )
+    }
+
+    private data class OsmRunResult(
+        val run: Run,
+        val maxAlongDistanceErrorMeters: Double
+    )
+
+    private fun runWithApproachPath(
+        name: String,
+        vehicleRoad: SyntheticRoad,
+        cam: SpeedCamera,
+        index: ApproachPathIndex,
+        cameraSOnVehicleRoad: Double?,
+        speedKmh: Int,
+        endS: Double,
+        hz: Double = 1.0
+    ): OsmRunResult {
+        val tracker = CameraLockTracker()
+        val alerts = CameraAlertTracker()
+        val stepS = speedKmh / 3.6 / hz
+        val stepMs = (1000.0 / hz).toLong()
+        var s = 0.0
+        var t = 0L
+        var wasLocked = false
+        var segments = 0
+        var firstLock: Double? = null
+        var maxDistErr = 0.0
+        val ends = ArrayList<Pair<CameraLockTracker.Ended, Double>>()
+        val stages = ArrayList<Int>()
+        val log = ArrayList<String>()
+
+        while (s < minOf(endS, vehicleRoad.length)) {
+            val p = vehicleRoad.at(s)
+            val (lat, lng) = xyToLatLng(p.x, p.y)
+            val bearingDeg = (((Math.toDegrees(p.headingRad) % 360.0) + 360.0) % 360.0).toFloat()
+
+            if (tracker.isLocked(cam.id)) {
+                val lockedPath = tracker.lockOf(cam.id)?.matchedPath
+                if (lockedPath != null) {
+                    val status = PathMatcher.evaluatePath(lockedPath, lat, lng, bearingDeg, speedKmh, 0f)
+                    tracker.updateOnPath(cam.id, status, speedKmh, t)?.let {
+                        ends.add(it to s)
+                        log.add("  [OSM] 已行駛 ${s.toInt()}m：結束 ${it.reason}（剩餘 ${it.distanceMeters.toInt()}m）")
+                    }
+                }
+            }
+
+            if (!tracker.isLocked(cam.id)) {
+                val matches = PathMatcher.findCandidateMatches(index, lat, lng, bearingDeg, speedKmh, 0f)
+                val match = matches.firstOrNull { it.cameraKey == cam.id }
+                if (match != null &&
+                    tracker.canLock(cam.id, match.remainingAlongRoadMeters, t) &&
+                    match.remainingAlongRoadMeters <= CameraAlertPolicy.lockRadiusMeters(cam, speedKmh)
+                ) {
+                    tracker.lockOnPath(cam, match, t)
+                }
+            }
+
+            val lock = tracker.lockOf(cam.id)
+            val locked = lock != null
+            if (locked && !wasLocked) {
+                segments++
+                if (firstLock == null) firstLock = lock!!.lastDistanceMeters
+                log.add("  [OSM] 已行駛 ${s.toInt()}m：鎖定（沿路剩餘 ${lock!!.lastDistanceMeters.toInt()}m）")
+            }
+            if (locked && cameraSOnVehicleRoad != null && s <= cameraSOnVehicleRoad) {
+                val trueRemaining = cameraSOnVehicleRoad - s
+                val err = abs(lock!!.lastDistanceMeters - trueRemaining)
+                maxDistErr = maxOf(maxDistErr, err)
+            }
+            if (locked) {
+                val st = alerts.update(cam, lock!!.lastDistanceMeters, speedKmh)
+                if (st != null && st > 0) {
+                    stages.add(st)
+                    log.add("  [OSM] 已行駛 ${s.toInt()}m：語音第 $st 階段（沿路剩餘 ${lock.lastDistanceMeters.toInt()}m）")
+                }
+            }
+            wasLocked = locked
+            s += stepS
+            t += stepMs
+        }
+        val runObj = Run(name, firstLock, segments, ends, stages, log).also { println(it.dump()) }
+        return OsmRunResult(runObj, maxDistErr)
+    }
+
+    @Test fun osmAllNineScenarios_curveDistanceAccurateAndParallelOrOppositeNeverAlerts() {
+        // 1 & 2. 國道緩彎 R=1000m（固定測速 & 警察駐點）：應在 ~1,050m 處即鎖定，沿路距離誤差 <= 10m
+        for (type in listOf(CameraType.FIXED, CameraType.HOTSPOT)) {
+            val cam = freewayCam(type).copy(id = "C-ef2d93a7")
+            val path = buildSyntheticApproachPath(cam.id, freewayGentle, 1200.0, 1300.0)
+            val idx = ApproachPathRepository.buildIndexFromPaths(listOf(path))
+            val res = runWithApproachPath("OSM 國道緩彎 R=1000m ($type)", freewayGentle, cam, idx, 1200.0, 105, 1350.0)
+            assertCleanPass(res.run, 1200.0, freewayGentle)
+            assertTrue("國道緩彎應於 1,000m 前後即提早鎖定 (實際 ${res.run.firstLockDistance})", res.run.firstLockDistance!! >= 1000.0)
+            assertTrue("必播第一與第二階段", res.run.stages == listOf(1, 2))
+            assertTrue("沿路剩餘距離誤差應 <= 10m (實際 ${res.maxAlongDistanceErrorMeters}m)", res.maxAlongDistanceErrorMeters <= 10.0)
+        }
+
+        // 3. 國道 S 彎 R=800m
+        run {
+            val cam = freewayCam().copy(id = "C-36f73f35")
+            val path = buildSyntheticApproachPath(cam.id, freewayS, 1700.0, 1300.0)
+            val idx = ApproachPathRepository.buildIndexFromPaths(listOf(path))
+            val res = runWithApproachPath("OSM 國道 S 彎 R=800m", freewayS, cam, idx, 1700.0, 100, 1850.0)
+            assertCleanPass(res.run, 1700.0, freewayS)
+            assertTrue("沿路剩餘距離誤差應 <= 10m (實際 ${res.maxAlongDistanceErrorMeters}m)", res.maxAlongDistanceErrorMeters <= 10.0)
+        }
+
+        // 4. 山路連續彎 R=120m 限 40
+        run {
+            val cam = localCam(40).copy(id = "C-f5ce5ded")
+            val path = buildSyntheticApproachPath(cam.id, mountain, 1500.0, 720.0)
+            val idx = ApproachPathRepository.buildIndexFromPaths(listOf(path))
+            val res = runWithApproachPath("OSM 山路連續彎 R=120m 限 40", mountain, cam, idx, 1500.0, 45, 1650.0)
+            assertCleanPass(res.run, 1500.0, mountain)
+            assertTrue("沿路剩餘距離誤差應 <= 10m (實際 ${res.maxAlongDistanceErrorMeters}m)", res.maxAlongDistanceErrorMeters <= 10.0)
+        }
+
+        // 5. 山路大彎 R=200m
+        run {
+            val cam = localCam(40).copy(id = "C-64df0687")
+            val path = buildSyntheticApproachPath(cam.id, mountainBend, 1000.0, 720.0)
+            val idx = ApproachPathRepository.buildIndexFromPaths(listOf(path))
+            val res = runWithApproachPath("OSM 山路大彎 R=200m", mountainBend, cam, idx, 1000.0, 45, 1150.0)
+            assertCleanPass(res.run, 1000.0, mountainBend)
+            assertTrue("沿路剩餘距離誤差應 <= 10m (實際 ${res.maxAlongDistanceErrorMeters}m)", res.maxAlongDistanceErrorMeters <= 10.0)
+        }
+
+        // 6. 反例 A：鎖定後走匝道離開 -> 靜默解除，不響叮咚
+        run {
+            val main = SyntheticRoad.build(Segment(3000.0))
+            val ramp = SyntheticRoad.build(Segment(300.0), Segment(400.0, 250.0, 1), Segment(1500.0))
+            val cam = freewayCam().copy(id = "C-264b57d7")
+            val path = buildSyntheticApproachPath(cam.id, main, 900.0, 1300.0)
+            val idx = ApproachPathRepository.buildIndexFromPaths(listOf(path))
+            val res = runWithApproachPath("OSM 反例 A：鎖定後走匝道離開", ramp, cam, idx, null, 90, 1500.0)
+            assertEquals(1, res.run.lockSegments)
+            assertTrue("走匝道離開不可響叮咚", res.run.passed.isEmpty())
+            assertEquals(EndReason.LEFT_ROUTE, res.run.ends.single().first.reason)
+        }
+
+        // 7. 反例 B：60m 外平行道路 -> 改為完全不提醒 (lockSegments == 0)
+        run {
+            val main = SyntheticRoad.build(Segment(3000.0))
+            val cam = localCam(60).copy(id = "C-bbbbbbbb")
+            val parallelPath = buildSyntheticApproachPath(cam.id, main, 1500.0, 900.0, offsetX = 60.0)
+            val idx = ApproachPathRepository.buildIndexFromPaths(listOf(parallelPath))
+            val res = runWithApproachPath("OSM 反例 B：60m 外平行道路（不提醒）", main, cam, idx, null, 100, 1700.0)
+            assertEquals("平行道路在接近路段模式下完全不應鎖定", 0, res.run.lockSegments)
+            assertTrue(res.run.stages.isEmpty())
+            assertTrue(res.run.passed.isEmpty())
+        }
+
+        // 8. 反例 C：彎外 150m 另一條路 -> 完全不提醒
+        run {
+            val otherRoad = SyntheticRoad.build(Segment(3000.0))
+            val cam = localCam(60).copy(id = "C-cccccccc")
+            val otherPath = buildSyntheticApproachPath(cam.id, otherRoad, 1200.0, 900.0, offsetX = -150.0)
+            val idx = ApproachPathRepository.buildIndexFromPaths(listOf(otherPath))
+            val res = runWithApproachPath("OSM 反例 C：彎外 150m 另一條路", freewayGentle, cam, idx, null, 105, 1400.0)
+            assertEquals(0, res.run.lockSegments)
+            assertTrue(res.run.passed.isEmpty())
+        }
+
+        // 9. 反例 D：25m 外對向車道 -> 在不依賴方向文字的情況下也不提醒
+        run {
+            val main = SyntheticRoad.build(Segment(3000.0))
+            // 故意將 directText 設為空白，驗證純靠接近路段有向幾何即可排除對向車道
+            val cam = freewayCam().copy(id = "C-dddddddd", address = "國道一號100公里", directText = "")
+            // 對向車道位於 x = -25m，行車方向相反（由北往南，即 reverseDirection = true）
+            val oppositePath = buildSyntheticApproachPath(
+                cameraKey = cam.id,
+                road = main,
+                cameraS = 2500.0,
+                upstreamLengthM = 1300.0,
+                offsetX = -25.0,
+                reverseDirection = true
+            )
+            val idx = ApproachPathRepository.buildIndexFromPaths(listOf(oppositePath))
+            val res = runWithApproachPath("OSM 反例 D：25m 外對向車道（不依賴方向文字）", main, cam, idx, null, 100, 2600.0)
+            assertEquals("對向車道在不依賴方向文字下亦不可鎖定", 0, res.run.lockSegments)
+            assertTrue(res.run.stages.isEmpty())
+            assertTrue(res.run.passed.isEmpty())
+        }
+    }
+
+    @Test fun tripTraceRecorderCsvRoundTripAndReplay() {
+        // TASK-CURVE-05：驗證 TripTraceRecorder 寫出的 CSV 格式可被讀入並重播
+        val cam = freewayCam().copy(id = "C-ef2d93a7", lat = 25.008000, lng = 121.500000)
+        val rawRows = listOf(
+            TripTraceRecorder.TraceRow(1000L, 25.000000, 121.500000, 100, 0f, 8f, cam.id, "LOCKED", 889.5, 1.2),
+            TripTraceRecorder.TraceRow(2000L, 25.004000, 121.500000, 100, 0f, 8f, cam.id, "LOCKED", 444.8, 0.8),
+            TripTraceRecorder.TraceRow(3000L, 25.007900, 121.500000, 100, 0f, 8f, cam.id, "LOCKED", 11.1, 0.5),
+            TripTraceRecorder.TraceRow(4000L, 25.008300, 121.500000, 100, 0f, 8f, cam.id, "PASSED", 33.4, -1.0),
+            TripTraceRecorder.TraceRow(5000L, 25.009000, 121.500000, 100, 0f, 8f, cam.id, "PASSED", 111.2, -1.0)
+        )
+        val csvLines = listOf(TripTraceRecorder.CSV_HEADER) + rawRows.map { TripTraceRecorder.formatRow(it) }
+        val parsed = TripTraceRecorder.parseCsv(csvLines)
+        assertEquals(5, parsed.size)
+        assertEquals(rawRows[0].lockedCameraId, parsed[0].lockedCameraId)
+
+        // 重播 CSV 軌跡驗證 CameraLockTracker 鎖定與確認通過
+        val tracker = CameraLockTracker()
+        var passedCount = 0
+        for (row in parsed) {
+            val d = tw.roadguard.aegis.model.GeoUtils.distanceMeters(row.lat, row.lng, cam.lat, cam.lng)
+            val brg = tw.roadguard.aegis.model.GeoUtils.bearingDeg(row.lat, row.lng, cam.lat, cam.lng)
+            val rel = tw.roadguard.aegis.model.GeoUtils.angleDiff(row.bearingDeg.toDouble(), brg)
+            val obs = CameraLockTracker.Observation.straight(d, rel)
+            if (tracker.isLocked(cam.id)) {
+                val ended = tracker.update(cam.id, obs, row.speedKmh, true, 48.0, true, row.timestampMs)
+                if (ended?.reason == EndReason.PASSED) passedCount++
+            } else if (tracker.canLock(cam.id, d, row.timestampMs) &&
+                CameraLockTracker.inForwardCorridor(cam, d, rel, obs.residualMeters)
+            ) {
+                tracker.lock(cam, obs, row.timestampMs)
+            }
+        }
+        assertEquals("重播 CSV 軌跡應確認通過 1 次", 1, passedCount)
     }
 }

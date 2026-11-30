@@ -5,6 +5,8 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
@@ -72,8 +74,7 @@ class AppUpdateManager(private val context: Context) {
      */
     fun checkForAppUpdate(
         activity: Activity,
-        manualCheck: Boolean = false,
-        proLicenseManager: ProLicenseManager? = null
+        manualCheck: Boolean = false
     ) {
         val slug = tw.roadguard.aegis.data.TaiwanOpenDataRepository.DEFAULT_REPO
 
@@ -83,30 +84,18 @@ class AppUpdateManager(private val context: Context) {
                 "https://cdn.jsdelivr.net/gh/$slug@main/cloud_data"
             )
 
-            // 1. 順便同步雲端 Pro 會員白名單與停權名單 (pro_members.json)
-            if (proLicenseManager != null) {
-                for (base in baseCandidates) {
-                    try {
-                        val proJson = fetchText("$base/pro_members.json")
-                        proLicenseManager.applyCloudProListJson(proJson)
-                        break
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-
-            // 2. 檢查 App 版本資訊 (app_version.json)
+            // 檢查 App 版本資訊 (app_version.json)
             var foundInfo: RemoteVersionInfo? = null
             for (base in baseCandidates) {
                 try {
                     val verJson = fetchText("$base/app_version.json")
                     val obj = JSONObject(verJson)
-                    val vCode = obj.optInt("versionCode", currentVersionCode)
-                    val vName = obj.optString("versionName", currentVersionName)
-                    val apkUrl = obj.optString(
-                        "apkDownloadUrl",
-                        "https://github.com/$slug/releases/latest/download/TW-RoadGuard-Aegis.apk"
-                    )
+                    val vCode = obj.getInt("versionCode").also { require(it > 0) }
+                    val vName = obj.getString("versionName").also {
+                        require(it.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+")))
+                    }
+                    val apkUrl = obj.getString("apkDownloadUrl")
+                    require(apkUrl == "https://github.com/$slug/releases/download/v$vName/TW-RoadGuard-Aegis.apk")
                     val notes = obj.optString("releaseNotes", "1. 優化全台測速照相與施工預警精準度\n2. 提升地圖流暢度")
                     val force = obj.optBoolean("forceUpdate", false)
                     foundInfo = RemoteVersionInfo(vCode, vName, apkUrl, notes, obj.optString("apkSha256"), force)
@@ -116,11 +105,11 @@ class AppUpdateManager(private val context: Context) {
             }
 
             mainHandler.post {
-                if (activity.isFinishing) return@post
+                if (activity.isFinishing || activity.isDestroyed) return@post
                 val info = foundInfo
                 if (info == null) {
                     if (manualCheck) {
-                        Toast.makeText(activity, "目前已是最新版本 v$currentVersionName", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(activity, "無法檢查更新，請確認網路後再試", Toast.LENGTH_SHORT).show()
                     }
                     return@post
                 }
@@ -173,6 +162,13 @@ class AppUpdateManager(private val context: Context) {
                 } finally {
                     conn.disconnect()
                 }
+                if (!matchesInstalledApp(file, info)) {
+                    file.delete()
+                    mainHandler.post {
+                        Toast.makeText(activity, "新版簽章或版本無法覆蓋本機安裝，請查閱 GitHub 發行說明", Toast.LENGTH_LONG).show()
+                    }
+                    return@Thread
+                }
                 mainHandler.post {
                     if (activity.isFinishing || activity.isDestroyed) {
                         file.delete()
@@ -196,6 +192,29 @@ class AppUpdateManager(private val context: Context) {
         }.start()
     }
 
+    @Suppress("DEPRECATION")
+    private fun matchesInstalledApp(file: java.io.File, version: RemoteVersionInfo): Boolean {
+        val manager = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val archive = manager.getPackageArchiveInfo(file.absolutePath, flags) ?: return false
+        val installed = manager.getPackageInfo(context.packageName, flags)
+        fun certificates(info: PackageInfo): Set<android.content.pm.Signature> =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.signingInfo?.apkContentsSigners?.toSet().orEmpty()
+            } else {
+                info.signatures?.toSet().orEmpty()
+            }
+        val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) archive.longVersionCode
+                          else archive.versionCode.toLong()
+        val signers = certificates(archive)
+        return archive.packageName == context.packageName && versionCode == version.versionCode.toLong() &&
+            archive.versionName == version.versionName && signers.isNotEmpty() && signers == certificates(installed)
+    }
+
     private fun fetchText(urlStr: String): String {
         val sep = if (urlStr.contains("?")) "&" else "?"
         val cacheBustedUrl = "$urlStr${sep}_t=${System.currentTimeMillis()}"
@@ -206,7 +225,11 @@ class AppUpdateManager(private val context: Context) {
             requestMethod = "GET"
             setRequestProperty("User-Agent", "Mozilla/5.0 (TWRoadGuardAegisUpdater/2.0)")
         }
-        if (conn.responseCode != 200) throw IllegalStateException("HTTP ${conn.responseCode}")
-        return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        return try {
+            check(conn.responseCode == 200)
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
     }
 }

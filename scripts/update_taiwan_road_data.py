@@ -14,6 +14,7 @@
 
 import csv
 import datetime
+from decimal import Decimal, ROUND_HALF_UP
 import hashlib
 import io
 import json
@@ -183,6 +184,15 @@ def classify_camera_type(address: str, direct: str) -> str:
     return "FIXED"
 
 
+def compute_camera_key(lat: float, lng: float, direct: str, limit: int) -> str:
+    """以「緯度、經度四捨五入到 5 位＋方向文字＋速限」的 SHA-1 前 8 碼產生穩定 cameraKey（格式 C-xxxxxxxx）。"""
+    lat_str = str(Decimal(str(float(lat))).quantize(Decimal("0.00001"), rounding=ROUND_HALF_UP))
+    lng_str = str(Decimal(str(float(lng))).quantize(Decimal("0.00001"), rounding=ROUND_HALF_UP))
+    payload = f"{lat_str}|{lng_str}|{direct.strip()}|{int(limit)}"
+    digest = hashlib.sha1(payload.encode("utf-8")).hexdigest()[:8]
+    return f"C-{digest}"
+
+
 def refine_coarse_coord(lat: float, lng: float, area: str, road: str, comment: str, src: str):
     is_coarse = (abs(lat - 24.2) < 0.001 and abs(lng - 120.52) < 0.001) or (lat == 0.0 or lng == 0.0)
     if not is_coarse:
@@ -218,15 +228,7 @@ def refine_coarse_coord(lat: float, lng: float, area: str, road: str, comment: s
 
 def update_cameras():
     print("[1/3] 正在從內政部警政署拉取全國測速執法點位 Open Data...")
-    csv_text = ""
-    try:
-        csv_text = fetch_url_text(NPA_CAMERAS_URL)
-        print(f"  -> 成功下載警政署測速資料 ({len(csv_text):,} bytes)")
-    except Exception as e:
-        print(f"  -> 警告：警政署 API 連線異常 ({e})，改讀取本地種子檔案作為基底")
-        seed_path = ASSETS_DIR / "taiwan_cameras_seed.csv"
-        if seed_path.exists():
-            csv_text = seed_path.read_text(encoding="utf-8-sig")
+    csv_text = fetch_url_text(NPA_CAMERAS_URL)
 
     reader = csv.reader(io.StringIO(csv_text))
     cleaned_rows = []
@@ -263,9 +265,11 @@ def update_cameras():
         seen_keys.add(dedup_key)
 
         cam_type = classify_camera_type(address, direct)
-        cleaned_rows.append([city, region, address, dept, branch, f"{lng:.6f}", f"{lat:.6f}", direct, str(limit)])
+        camera_key = compute_camera_key(lat, lng, direct, limit)
+        cleaned_rows.append([city, region, address, dept, branch, f"{lng:.6f}", f"{lat:.6f}", direct, str(limit), camera_key])
         cameras_json.append({
-            "id": f"NPA-{len(cameras_json) + 1}",
+            "id": camera_key,
+            "cameraKey": camera_key,
             "city": city,
             "region": region,
             "address": address,
@@ -277,6 +281,9 @@ def update_cameras():
             "type": cam_type,
         })
 
+    if len(cameras_json) <= 500:
+        raise ValueError("測速來源有效筆數不足")
+
     # 加入重點區間測速與科技執法補充點
     for sup in SUPPLEMENTAL_INTERVAL_AND_TECH_CAMERAS:
         city, region, address, dept, branch, lng_s, lat_s, direct, limit_s = sup
@@ -285,9 +292,11 @@ def update_cameras():
         if any(abs(c["lat"] - lat) < 0.002 and abs(c["lng"] - lng) < 0.002 for c in cameras_json):
             continue
         cam_type = classify_camera_type(address, direct)
-        cleaned_rows.append([city, region, address, dept, branch, f"{lng:.6f}", f"{lat:.6f}", direct, str(limit)])
+        camera_key = compute_camera_key(lat, lng, direct, limit)
+        cleaned_rows.append([city, region, address, dept, branch, f"{lng:.6f}", f"{lat:.6f}", direct, str(limit), camera_key])
         cameras_json.append({
-            "id": f"SUP-{len(cameras_json) + 1}",
+            "id": camera_key,
+            "cameraKey": camera_key,
             "city": city,
             "region": region,
             "address": address,
@@ -307,9 +316,11 @@ def update_cameras():
         if any(abs(c["lat"] - lat) < 0.002 and abs(c["lng"] - lng) < 0.002 for c in cameras_json):
             continue
         cam_type = classify_camera_type(address, direct)
-        cleaned_rows.append([city, region, address, dept, branch, f"{lng:.6f}", f"{lat:.6f}", direct, str(limit)])
+        camera_key = compute_camera_key(lat, lng, direct, limit)
+        cleaned_rows.append([city, region, address, dept, branch, f"{lng:.6f}", f"{lat:.6f}", direct, str(limit), camera_key])
         cameras_json.append({
-            "id": f"HOT-{len(cameras_json) + 1}",
+            "id": camera_key,
+            "cameraKey": camera_key,
             "city": city,
             "region": region,
             "address": address,
@@ -323,40 +334,31 @@ def update_cameras():
 
     # 輸出標準化 CSV
     csv_buf = io.StringIO()
-    csv_buf.write("CityName,RegionName,Address,DeptNm,BranchNm,Longitude,Latitude,direct,limit\n")
-    csv_buf.write("設置縣市,設置市區鄉鎮,設置地址,管轄警局,管轄分局,經度,緯度,拍攝方向,速限\n")
+    csv_buf.write("CityName,RegionName,Address,DeptNm,BranchNm,Longitude,Latitude,direct,limit,cameraKey\n")
+    csv_buf.write("設置縣市,設置市區鄉鎮,設置地址,管轄警局,管轄分局,經度,緯度,拍攝方向,速限,識別碼\n")
     for r in cleaned_rows:
         csv_buf.write(",".join(r) + "\n")
     final_csv_bytes = csv_buf.getvalue().encode("utf-8")
 
-    (CLOUD_DIR / "taiwan_cameras_latest.csv").write_bytes(final_csv_bytes)
-    (ASSETS_DIR / "taiwan_cameras_seed.csv").write_bytes(final_csv_bytes)
-    (CLOUD_DIR / "taiwan_cameras_latest.json").write_text(
-        json.dumps({"updatedAt": now_tw_iso(), "count": len(cameras_json), "cameras": cameras_json}, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    camera_json_bytes = json.dumps(
+        {"updatedAt": now_tw_iso(), "count": len(cameras_json), "cameras": cameras_json},
+        ensure_ascii=False,
+    ).encode("utf-8")
 
     interval_cnt = sum(1 for c in cameras_json if c["type"] == "INTERVAL")
     tech_cnt = sum(1 for c in cameras_json if c["type"] == "TECH")
     hotspot_cnt = sum(1 for c in cameras_json if c["type"] == "HOTSPOT")
     print(f"  -> 測速圖資整理完成：共 {len(cameras_json)} 支（含區間測速 {interval_cnt} 處、經常出沒點 {hotspot_cnt} 處、科技執法 {tech_cnt} 處）")
-    return final_csv_bytes, len(cameras_json), interval_cnt, tech_cnt, hotspot_cnt
+    return final_csv_bytes, camera_json_bytes, len(cameras_json), interval_cnt, tech_cnt, hotspot_cnt
 
 
 def update_road_events():
     print("[2/3] 正在從內政部警廣拉取全國即時道路施工與封閉管制 Open Data...")
-    raw_json_str = ""
-    try:
-        raw_json_str = fetch_url_text(PBS_EVENTS_URL)
-        print(f"  -> 成功下載警廣即時路況 JSON ({len(raw_json_str):,} bytes)")
-    except Exception as e:
-        print(f"  -> 警告：警廣 API 連線異常 ({e})，改讀取本地種子檔案作為基底")
-        seed_path = ASSETS_DIR / "taiwan_road_events_seed.json"
-        if seed_path.exists():
-            raw_json_str = seed_path.read_text(encoding="utf-8-sig")
-
-    start_idx = raw_json_str.find("{")
-    data = json.loads(raw_json_str[start_idx:]) if start_idx >= 0 else {"result": []}
+    raw_json_str = fetch_url_text(PBS_EVENTS_URL)
+    start_idx = raw_json_str.index("{")
+    data = json.loads(raw_json_str[start_idx:])
+    if not isinstance(data.get("result"), list) or any(not isinstance(row, dict) for row in data["result"]):
+        raise ValueError("警廣來源缺少有效的 result 陣列")
     records = data.get("result", [])
 
     cleaned_records = []
@@ -404,9 +406,6 @@ def update_road_events():
     }
     final_json_bytes = json.dumps(out_obj, ensure_ascii=False, indent=2).encode("utf-8")
 
-    (CLOUD_DIR / "taiwan_road_events_latest.json").write_bytes(final_json_bytes)
-    (ASSETS_DIR / "taiwan_road_events_seed.json").write_bytes(final_json_bytes)
-
     print(f"  -> 路況事件整理完成：共 {len(cleaned_records)} 筆有效事件（⛔ 封閉管制 {closure_cnt} 處、🚧 道路施工 {construction_cnt} 處）")
     return final_json_bytes, len(cleaned_records), closure_cnt, construction_cnt
 
@@ -421,16 +420,58 @@ def now_version_code() -> str:
     return datetime.datetime.now(tz_tw).strftime("%Y.%m.%d.%H%M")
 
 
+def previous_payload(filename: str, expected_hash: str) -> bytes:
+    raw = (CLOUD_DIR / filename).read_bytes()
+    for candidate in (raw, raw.replace(b"\r\n", b"\n")):
+        if hashlib.sha256(candidate).hexdigest() == expected_hash:
+            return candidate
+    raise ValueError(f"上一批圖資校驗失敗：{filename}")
+
+
 def main():
     CLOUD_DIR.mkdir(parents=True, exist_ok=True)
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
 
-    cam_bytes, cam_total, interval_cnt, tech_cnt, hotspot_cnt = update_cameras()
-    ev_bytes, ev_total, closure_cnt, construction_cnt = update_road_events()
+    previous = json.loads((CLOUD_DIR / "manifest.json").read_bytes())
+    camera_attempt = now_tw_iso()
+    try:
+        cam_bytes, camera_json, cam_total, interval_cnt, tech_cnt, hotspot_cnt = update_cameras()
+        camera_success = now_tw_iso()
+        cameras_updated = True
+    except (OSError, ValueError) as error:
+        print(f"測速更新失敗，沿用前一批：{error}")
+        cam_bytes = previous_payload("taiwan_cameras_latest.csv", previous["sha256Cameras"])
+        camera_json = None
+        cam_total = previous["cameraCount"]
+        interval_cnt = previous["intervalCameraCount"]
+        tech_cnt = previous["techLawCameraCount"]
+        hotspot_cnt = previous["hotspotCameraCount"]
+        camera_success = previous.get("camerasFetchedAt", previous["updatedAt"])
+        cameras_updated = False
+
+    events_attempt = now_tw_iso()
+    try:
+        ev_bytes, ev_total, closure_cnt, construction_cnt = update_road_events()
+        events_success = now_tw_iso()
+        events_updated = True
+    except (OSError, ValueError) as error:
+        print(f"路況更新失敗，沿用前一批：{error}")
+        ev_bytes = previous_payload("taiwan_road_events_latest.json", previous["sha256Events"])
+        ev_total = previous["eventCount"]
+        closure_cnt = previous["closureCount"]
+        construction_cnt = previous["constructionCount"]
+        events_success = previous.get("eventsFetchedAt", previous["updatedAt"])
+        events_updated = False
 
     manifest = {
-        "version": now_version_code(),
-        "updatedAt": now_tw_iso(),
+        "version": now_version_code() if cameras_updated or events_updated else previous["version"],
+        "updatedAt": max(camera_success, events_success),
+        "camerasFetchedAt": camera_success,
+        "eventsFetchedAt": events_success,
+        "camerasAttemptedAt": camera_attempt,
+        "eventsAttemptedAt": events_attempt,
+        "camerasUpdated": cameras_updated,
+        "eventsUpdated": events_updated,
         "cameraCount": cam_total,
         "intervalCameraCount": interval_cnt,
         "hotspotCameraCount": hotspot_cnt,
@@ -449,8 +490,16 @@ def main():
 
     manifest_path = CLOUD_DIR / "manifest.json"
     manifest_bytes = json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+    (CLOUD_DIR / "taiwan_cameras_latest.csv").write_bytes(cam_bytes)
+    if camera_json is not None:
+        (CLOUD_DIR / "taiwan_cameras_latest.json").write_bytes(camera_json)
+    (CLOUD_DIR / "taiwan_road_events_latest.json").write_bytes(ev_bytes)
+    ios_assets = ASSETS_DIR.parents[3] / "ios" / "RoadGuard" / "Resources"
+    for destination in (ASSETS_DIR, ios_assets):
+        (destination / "taiwan_cameras_seed.csv").write_bytes(cam_bytes)
+        (destination / "taiwan_road_events_seed.json").write_bytes(ev_bytes)
+        (destination / "cloud_manifest.json").write_bytes(manifest_bytes)
     manifest_path.write_bytes(manifest_bytes)
-    (ASSETS_DIR / "cloud_manifest.json").write_bytes(manifest_bytes)
 
     print(f"[3/3] 已產生雲端版本清單 manifest.json (版本號: {manifest['version']})")
     return 0

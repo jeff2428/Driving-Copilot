@@ -1,5 +1,6 @@
 package tw.roadguard.aegis.service
 
+import tw.roadguard.aegis.data.ApproachPathRepository.ApproachPath
 import tw.roadguard.aegis.model.SpeedCamera
 import kotlin.math.cos
 
@@ -53,12 +54,14 @@ internal class CameraLockTracker {
         val camera: SpeedCamera,
         val lockedAtMs: Long,
         distance: Double,
-        relativeAngle: Double
+        relativeAngle: Double,
+        var matchedPath: ApproachPath? = null
     ) {
         var lastDistanceMeters: Double = distance; internal set
         var lastRelativeAngleDeg: Double = relativeAngle; internal set
         var minDistanceMeters: Double = distance; internal set
         internal var increasingCount = 0
+        internal var offPathCount = 0
         internal var badSinceMs: Long? = null
         internal var movingMs = 0L
         internal var lastUpdateMs = lockedAtMs
@@ -76,6 +79,10 @@ internal class CameraLockTracker {
     fun isLocked(cameraId: String): Boolean = locks.containsKey(cameraId)
 
     fun lockedIds(): List<String> = locks.keys.toList()
+
+    fun dismissDisabledAlert(cameraId: String) {
+        locks.remove(cameraId)
+    }
 
     fun lockOf(cameraId: String): Lock? = locks[cameraId]
 
@@ -95,6 +102,80 @@ internal class CameraLockTracker {
         val lock = Lock(camera, nowMs, observation.distanceMeters, observation.relativeAngleDeg)
         locks[camera.id] = lock
         return lock
+    }
+
+    /** TASK-OSM-04：以 OpenStreetMap 接近路段鎖定測速點，距離改用沿路剩餘距離。 */
+    fun lockOnPath(camera: SpeedCamera, match: PathMatcher.PathMatch, nowMs: Long): Lock {
+        memory.remove(camera.id)
+        val lock = Lock(
+            camera = camera,
+            lockedAtMs = nowMs,
+            distance = match.remainingAlongRoadMeters,
+            relativeAngle = match.headingDiffDeg,
+            matchedPath = match.path
+        )
+        locks[camera.id] = lock
+        return lock
+    }
+
+    /**
+     * TASK-OSM-04：更新已透過接近路段鎖定的測速點。
+     *  - 投影越過路段終點 -> PASSED（播叮咚）
+     *  - 偏離路段 > 60 m 或連續 3 次不在路段上 -> LEFT_ROUTE（靜默解除）
+     *  - 行駛中逾時 180 秒 -> TIMEOUT（靜默解除）
+     */
+    fun updateOnPath(
+        cameraId: String,
+        match: PathMatcher.PathMatch?,
+        speedKmh: Int,
+        nowMs: Long
+    ): Ended? {
+        val lock = locks[cameraId] ?: return null
+        if (match == null) return end(lock, EndReason.MISSING, lock.lastDistanceMeters, nowMs)
+
+        val dt = (nowMs - lock.lastUpdateMs).coerceIn(0L, MAX_STEP_MS)
+        if (speedKmh >= MOVING_SPEED_KMH) lock.movingMs += dt
+        lock.lastUpdateMs = nowMs
+
+        if (match.passedEndpoint) {
+            lock.lastDistanceMeters = 0.0
+            lock.minDistanceMeters = 0.0
+            return end(lock, EndReason.PASSED, 0.0, nowMs)
+        }
+
+        val rem = match.remainingAlongRoadMeters
+        lock.minDistanceMeters = minOf(lock.minDistanceMeters, rem)
+        lock.lastDistanceMeters = rem
+        lock.lastRelativeAngleDeg = match.headingDiffDeg
+
+        if (match.isFarOffPath) {
+            return end(lock, EndReason.LEFT_ROUTE, rem, nowMs)
+        }
+        if (!match.isOnPath) {
+            lock.offPathCount++
+            if (lock.offPathCount >= OFF_PATH_MAX_TICKS) {
+                return end(lock, EndReason.LEFT_ROUTE, rem, nowMs)
+            }
+        } else {
+            lock.offPathCount = 0
+        }
+
+        if (lock.movingMs >= TIMEOUT_MOVING_MS) {
+            return end(lock, EndReason.TIMEOUT, rem, nowMs)
+        }
+        return null
+    }
+
+    /** TASK-OSM-04：隧道或 GPS 中斷時，以最後車速沿接近路段推估剩餘距離。 */
+    fun advanceDeadReckoning(cameraId: String, speedKmh: Int, nowMs: Long) {
+        val lock = locks[cameraId] ?: return
+        val dtSec = (nowMs - lock.lastUpdateMs).coerceIn(0L, MAX_STEP_MS) / 1000.0
+        lock.lastUpdateMs = nowMs
+        if (speedKmh >= MOVING_SPEED_KMH && dtSec > 0.0) {
+            val deltaM = (speedKmh / 3.6) * dtSec
+            lock.lastDistanceMeters = (lock.lastDistanceMeters - deltaM).coerceAtLeast(5.0)
+            lock.minDistanceMeters = minOf(lock.minDistanceMeters, lock.lastDistanceMeters)
+        }
     }
 
     /**
@@ -189,6 +270,7 @@ internal class CameraLockTracker {
         const val RELOCK_SHRINK_METERS = 200.0
         const val STAGE_FORGET_DISTANCE = 500.0
         const val MOVING_SPEED_KMH = 5
+        const val OFF_PATH_MAX_TICKS = 3
         private const val MAX_STEP_MS = 5_000L
 
         /** 前向錐形角度上限（與 v2.0.23 相同）。 */
