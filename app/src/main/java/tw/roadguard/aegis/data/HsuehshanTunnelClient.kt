@@ -110,88 +110,174 @@ object HsuehshanTunnelClient {
                 if (root == null) TunnelObservationStatus.UNAVAILABLE else TunnelObservationStatus.STALE)
         }
 
+        return parseAdviceFromJson(root, dirKey, distanceMeters, isApproaching)
+    }
+
+    internal fun parseAdviceFromJson(
+        root: JSONObject,
+        direction: String,
+        distanceMeters: Double,
+        isApproaching: Boolean,
+        nowMs: Long = System.currentTimeMillis()
+    ): HsuehshanAdvice {
+        val dirKey = if (direction.equals("N", ignoreCase = true)) "N" else "S"
+        val dirLabel = if (dirKey == "N") "北上 (往台北)" else "南下 (往宜蘭)"
+        val towards = if (dirKey == "N") "往台北" else "往宜蘭"
         try {
             val dirObj = root.optJSONObject(dirKey) ?: return fallbackAdvice(dirKey, dirLabel, towards, distanceMeters, isApproaching)
+            val dataTimeRaw = dirObj.optString("dataTime", "")
             val observationTime = runCatching {
-                OffsetDateTime.parse(dirObj.getString("dataTime")).toInstant().toEpochMilli()
+                OffsetDateTime.parse(dataTimeRaw).toInstant().toEpochMilli()
             }.getOrNull() ?: return fallbackAdvice(dirKey, dirLabel, towards, distanceMeters, isApproaching)
-            if (System.currentTimeMillis() - observationTime !in 0..MAX_OBSERVATION_AGE_MS) {
-                return fallbackAdvice(dirKey, dirLabel, towards, distanceMeters, isApproaching, TunnelObservationStatus.STALE)
-            }
+
             val recObj = dirObj.optJSONObject("recommend")
             val innerObj = dirObj.optJSONObject("inner")
             val outerObj = dirObj.optJSONObject("outer")
 
-            val recLane = recObj?.optString("lane")
-            if (recLane != "inner" && recLane != "outer") {
-                return fallbackAdvice(dirKey, dirLabel, towards, distanceMeters, isApproaching)
-            }
-            val recName = if (recLane == "inner") "內側車道" else "外側車道"
-            val recSide = if (recLane == "inner") "左線" else "右線"
-            var reason = recObj?.optString("reason", "行車較順暢") ?: "行車較順暢"
-
+            val recLane = recObj?.optString("lane") ?: ""
+            val recReason = recObj?.optString("reason", "行車較順暢") ?: "行車較順暢"
             val diffKmh = recObj?.optInt("diffKmh", 0) ?: 0
-            if (diffKmh >= 3) {
-                reason = "時速快 $diffKmh 公里"
-            }
+            val isSingleSide = recObj?.optBoolean("singleSide", false) == true
 
             val innerSpeed = if (innerObj != null && !innerObj.isNull("avgSpeed")) innerObj.optInt("avgSpeed", -1).takeIf { it >= 0 } else null
             val outerSpeed = if (outerObj != null && !outerObj.isNull("avgSpeed")) outerObj.optInt("avgSpeed", -1).takeIf { it >= 0 } else null
-
-            if (innerSpeed == null || outerSpeed == null) {
-                return fallbackAdvice(dirKey, dirLabel, towards, distanceMeters, isApproaching)
-            }
-
             val innerMin = if (innerObj != null && !innerObj.isNull("travelMin")) innerObj.optDouble("travelMin").takeIf { it.isFinite() && it > 0 } else null
             val outerMin = if (outerObj != null && !outerObj.isNull("travelMin")) outerObj.optDouble("travelMin").takeIf { it.isFinite() && it > 0 } else null
 
-            val chosenMin = if (recLane == "inner") innerMin else outerMin
-            val travelMin = chosenMin
-
-            // 檢查隧道內是否有嚴重事故路況
-            var alertEvent: String? = null
-            val evList = root.optJSONArray("events")
-            if (evList != null) {
-                for (i in 0 until evList.length()) {
-                    val ev = evList.optJSONObject(i) ?: continue
-                    val evDir = ev.optString("direction", "")
-                    val inTunnel = ev.optBoolean("inTunnel", false)
-                    val isConstruction = ev.optBoolean("isConstruction", false)
-                    if (inTunnel && (evDir == dirKey || evDir == "B") && !isConstruction) {
-                        alertEvent = ev.optString("description", "")
-                        break
+            val events = buildList {
+                val evList = root.optJSONArray("events")
+                if (evList != null) {
+                    for (i in 0 until evList.length()) {
+                        val ev = evList.optJSONObject(i) ?: continue
+                        add(
+                            ParsedTunnelEvent(
+                                direction = ev.optString("direction", ""),
+                                inTunnel = ev.optBoolean("inTunnel", false),
+                                isConstruction = ev.optBoolean("isConstruction", false),
+                                description = ev.optString("description", "").trim(),
+                                blockedLanes = ev.optString("blockedLanes", "").trim()
+                            )
+                        )
                     }
                 }
             }
 
-            val dataTime = dirObj.optString("dataTime", "--:--").let {
-                if (it.length >= 16) it.substring(11, 16) else it
-            }
-
-            return HsuehshanAdvice(
-                direction = dirKey,
-                directionLabel = dirLabel,
-                towards = towards,
-                distanceToEntranceMeters = distanceMeters,
-                recommendedLane = recLane,
-                recommendedLaneName = recName,
-                recommendedLaneSide = recSide,
-                reason = reason,
+            return buildAdvice(
+                dirKey = dirKey,
+                distanceMeters = distanceMeters,
+                isApproaching = isApproaching,
+                dataTimeRaw = dataTimeRaw,
+                observationTimeMs = observationTime,
+                nowMs = nowMs,
+                recLane = recLane,
+                recReason = recReason,
                 diffKmh = diffKmh,
-                innerSpeedKmh = innerSpeed,
-                outerSpeedKmh = outerSpeed,
-                innerTravelMin = innerMin,
-                outerTravelMin = outerMin,
-                tunnelTravelMin = travelMin,
-                alertEvent = alertEvent,
-                isApproachingEntrance = isApproaching,
-                dataTime = dataTime,
-                observationStatus = TunnelObservationStatus.VALID
+                isSingleSide = isSingleSide,
+                innerSpeed = innerSpeed,
+                outerSpeed = outerSpeed,
+                innerMin = innerMin,
+                outerMin = outerMin,
+                events = events
             )
         } catch (e: Exception) {
             e.printStackTrace()
             return fallbackAdvice(dirKey, dirLabel, towards, distanceMeters, isApproaching)
         }
+    }
+
+    internal data class ParsedTunnelEvent(
+        val direction: String,
+        val inTunnel: Boolean,
+        val isConstruction: Boolean,
+        val description: String,
+        val blockedLanes: String
+    )
+
+    internal fun buildAdvice(
+        dirKey: String,
+        distanceMeters: Double,
+        isApproaching: Boolean,
+        dataTimeRaw: String,
+        observationTimeMs: Long,
+        nowMs: Long,
+        recLane: String,
+        recReason: String,
+        diffKmh: Int,
+        isSingleSide: Boolean,
+        innerSpeed: Int?,
+        outerSpeed: Int?,
+        innerMin: Double?,
+        outerMin: Double?,
+        events: List<ParsedTunnelEvent>
+    ): HsuehshanAdvice {
+        val dirLabel = if (dirKey == "N") "北上 (往台北)" else "南下 (往宜蘭)"
+        val towards = if (dirKey == "N") "往台北" else "往宜蘭"
+        if (nowMs - observationTimeMs !in 0..MAX_OBSERVATION_AGE_MS) {
+            return fallbackAdvice(dirKey, dirLabel, towards, distanceMeters, isApproaching, TunnelObservationStatus.STALE)
+        }
+        if (recLane != "inner" && recLane != "outer") {
+            return fallbackAdvice(dirKey, dirLabel, towards, distanceMeters, isApproaching)
+        }
+        val chosenSpeed = if (recLane == "inner") innerSpeed else outerSpeed
+        if (chosenSpeed == null && !(isSingleSide && (innerSpeed != null || outerSpeed != null))) {
+            return fallbackAdvice(dirKey, dirLabel, towards, distanceMeters, isApproaching)
+        }
+        if (!isSingleSide && (innerSpeed == null || outerSpeed == null)) {
+            return fallbackAdvice(dirKey, dirLabel, towards, distanceMeters, isApproaching)
+        }
+
+        val recName = if (recLane == "inner") "內側車道" else "外側車道"
+        val recSide = if (recLane == "inner") "左線" else "右線"
+        val reason = if (diffKmh >= 3) "時速快 $diffKmh 公里" else recReason.ifBlank { "行車較順暢" }
+        val travelMin = if (recLane == "inner") innerMin else outerMin
+
+        var alertEvent: String? = null
+        var constructionAlert: String? = null
+        for (ev in events) {
+            if (ev.inTunnel && (ev.direction == dirKey || ev.direction == "B")) {
+                val laneNote = when {
+                    ev.blockedLanes.contains("0") && ev.blockedLanes.contains("1") -> "雙線管制"
+                    ev.blockedLanes.contains("0") -> "內側車道管制"
+                    ev.blockedLanes.contains("1") -> "外側車道管制"
+                    else -> ""
+                }
+                val fullText = listOf(laneNote, ev.description).filter { it.isNotBlank() }.joinToString(" · ")
+                if (!ev.isConstruction) {
+                    alertEvent = fullText
+                    break
+                } else if (constructionAlert == null && fullText.isNotBlank()) {
+                    constructionAlert = fullText
+                }
+            }
+        }
+        if (alertEvent == null) {
+            alertEvent = constructionAlert
+        }
+
+        val dataTime = dataTimeRaw.ifBlank { "--:--" }.let {
+            if (it.length >= 16) it.substring(11, 16) else it
+        }
+
+        return HsuehshanAdvice(
+            direction = dirKey,
+            directionLabel = dirLabel,
+            towards = towards,
+            distanceToEntranceMeters = distanceMeters,
+            recommendedLane = recLane,
+            recommendedLaneName = recName,
+            recommendedLaneSide = recSide,
+            reason = reason,
+            diffKmh = diffKmh,
+            innerSpeedKmh = innerSpeed,
+            outerSpeedKmh = outerSpeed,
+            innerTravelMin = innerMin,
+            outerTravelMin = outerMin,
+            tunnelTravelMin = travelMin,
+            alertEvent = alertEvent,
+            isApproachingEntrance = isApproaching,
+            dataTime = dataTime,
+            observationStatus = TunnelObservationStatus.VALID
+        )
     }
 
     private fun fallbackAdvice(

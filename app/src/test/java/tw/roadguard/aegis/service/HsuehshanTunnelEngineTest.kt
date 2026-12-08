@@ -122,4 +122,50 @@ class HsuehshanTunnelEngineTest {
         assertTrue(p2.earliestLegalExitTimeMs > 1_000_000L)
         assertTrue(p2.remainingLegalSeconds > 0)
     }
+
+    @Test
+    fun singleSideRecommendationAndInTunnelConstructionAreSupported() {
+        val obsMs = java.time.OffsetDateTime.parse("2026-12-09T01:55:00+08:00").toInstant().toEpochMilli()
+        val nowMs = java.time.OffsetDateTime.parse("2026-12-09T01:56:00+08:00").toInstant().toEpochMilli()
+        val advice = tw.roadguard.aegis.data.HsuehshanTunnelClient.buildAdvice(
+            dirKey = "S",
+            distanceMeters = 1400.0,
+            isApproaching = true,
+            dataTimeRaw = "2026-12-09T01:55:00+08:00",
+            observationTimeMs = obsMs,
+            nowMs = nowMs,
+            recLane = "outer",
+            recReason = "內側車道暫無即時偵測資料",
+            diffKmh = 0,
+            isSingleSide = true,
+            innerSpeed = null,
+            outerSpeed = 94,
+            innerMin = null,
+            outerMin = 8.3,
+            events = listOf(
+                tw.roadguard.aegis.data.HsuehshanTunnelClient.ParsedTunnelEvent(
+                    direction = "S",
+                    inTunnel = true,
+                    isConstruction = true,
+                    description = "國道五號 南向 15K+191 施工事件-施工維護",
+                    blockedLanes = "0"
+                )
+            )
+        )
+        assertEquals(TunnelObservationStatus.VALID, advice.observationStatus)
+        assertTrue(advice.hasLaneRecommendation)
+        assertEquals("outer", advice.recommendedLane)
+        assertEquals(94, advice.outerSpeedKmh)
+        assertNull(advice.innerSpeedKmh)
+        assertNotNull(advice.alertEvent)
+        assertTrue(advice.alertEvent!!.contains("內側車道管制"))
+
+        val engine = HsuehshanTunnelEngine()
+        val decision = engine.evaluateApproach(advice, 1400.0)
+        assertNotNull(decision)
+        assertTrue(decision!!.shouldSpeak)
+        assertEquals("outer", decision.recommendedLane)
+        assertTrue(decision.speechText.contains("外側車道"))
+        assertTrue(decision.speechText.contains("內側車道管制"))
+    }
 }

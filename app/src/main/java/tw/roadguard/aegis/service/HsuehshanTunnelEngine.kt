@@ -82,11 +82,17 @@ internal class HsuehshanTunnelEngine {
             return evaluateGeneralFreewayTunnel(advice, stage)
         }
 
-        val valid = advice.observationStatus == TunnelObservationStatus.VALID &&
+        val hasBothSpeeds = advice.observationStatus == TunnelObservationStatus.VALID &&
             advice.innerSpeedKmh != null && advice.outerSpeedKmh != null &&
             advice.innerSpeedKmh > 0 && advice.outerSpeedKmh > 0
+        val isSingleSideValid = advice.observationStatus == TunnelObservationStatus.VALID &&
+            advice.hasLaneRecommendation && !hasBothSpeeds
 
-        if (!valid) {
+        if (isSingleSideValid) {
+            return evaluateGeneralFreewayTunnel(advice, stage)
+        }
+
+        if (!hasBothSpeeds) {
             lastAnnouncedStage = stage
             val fallbackText = if (stage == ApproachStage.INITIAL) {
                 "前方雪山隧道禁止變換車道，請依序行駛。"

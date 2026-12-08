@@ -117,9 +117,14 @@ public final class HsuehshanTunnelClient: @unchecked Sendable {
         let outerObj = dirObj["outer"] as? [String: Any]
 
         guard let recLane = recObj?["lane"] as? String,
-              recLane == "inner" || recLane == "outer",
-              let innerSpeed = innerObj?["avgSpeed"] as? Int, innerSpeed >= 0,
-              let outerSpeed = outerObj?["avgSpeed"] as? Int, outerSpeed >= 0 else {
+              recLane == "inner" || recLane == "outer" else {
+            return fallbackAdvice(dirKey: dirKey, dirLabel: dirLabel, towards: towards, distanceMeters: distanceMeters, isApproaching: isApproaching)
+        }
+        let innerSpeed = (innerObj?["avgSpeed"] as? NSNumber)?.intValue.flatMap { $0 >= 0 ? $0 : nil }
+        let outerSpeed = (outerObj?["avgSpeed"] as? NSNumber)?.intValue.flatMap { $0 >= 0 ? $0 : nil }
+        let chosenSpeed = recLane == "inner" ? innerSpeed : outerSpeed
+        let isSingleSide = (recObj?["singleSide"] as? Bool) ?? false
+        guard (chosenSpeed != nil && isSingleSide) || (innerSpeed != nil && outerSpeed != nil) else {
             return fallbackAdvice(dirKey: dirKey, dirLabel: dirLabel, towards: towards, distanceMeters: distanceMeters, isApproaching: isApproaching)
         }
         let recName = recLane == "inner" ? "內側車道" : "外側車道"
@@ -136,18 +141,39 @@ public final class HsuehshanTunnelClient: @unchecked Sendable {
 
         let travelMin = recLane == "inner" ? innerMin : outerMin
 
-        // 檢查隧道內是否有嚴重事故路況
+        // 檢查隧道內事故或施工管制（優先事故，其次施工／單車道封閉）
         var alertEvent: String? = nil
+        var constructionAlert: String? = nil
         if let evList = root["events"] as? [[String: Any]] {
             for ev in evList {
                 let evDir = (ev["direction"] as? String) ?? ""
                 let inTunnel = (ev["inTunnel"] as? Bool) ?? false
                 let isConstruction = (ev["isConstruction"] as? Bool) ?? false
-                if inTunnel && (evDir == dirKey || evDir == "B") && !isConstruction {
-                    alertEvent = ev["description"] as? String
-                    break
+                if inTunnel && (evDir == dirKey || evDir == "B") {
+                    let desc = ((ev["description"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let blocked = (ev["blockedLanes"] as? String) ?? ""
+                    let laneNote: String
+                    if blocked.contains("0") && blocked.contains("1") {
+                        laneNote = "雙線管制"
+                    } else if blocked.contains("0") {
+                        laneNote = "內側車道管制"
+                    } else if blocked.contains("1") {
+                        laneNote = "外側車道管制"
+                    } else {
+                        laneNote = ""
+                    }
+                    let fullText = [laneNote, desc].filter { !$0.isEmpty }.joined(separator: " · ")
+                    if !isConstruction {
+                        alertEvent = fullText
+                        break
+                    } else if constructionAlert == nil && !fullText.isEmpty {
+                        constructionAlert = fullText
+                    }
                 }
             }
+        }
+        if alertEvent == nil {
+            alertEvent = constructionAlert
         }
 
         var dataTime = (dirObj["dataTime"] as? String) ?? "--:--"
