@@ -7,10 +7,13 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.transition.AutoTransition
+import android.transition.TransitionManager
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.animation.LinearInterpolator
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.PI
@@ -41,17 +44,23 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
     private var flashAnimator: ValueAnimator? = null
     private val argbEvaluator = ArgbEvaluator()
 
-    val speedLimit = label("--", 26f, "#1C1C1E", true).apply {
+    val speedLimit = label("--", 18f, "#1C1C1E", true).apply {
         gravity = Gravity.CENTER
         fontFeatureSettings = "tnum"
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(Color.WHITE)
-            setStroke(dp(5), Color.parseColor("#FF3B30"))
+            setStroke(dp(4), Color.parseColor("#FF3B30"))
         }
     }
-    val currentSpeed = label("—", 36f, "#1C1C1E", true).apply {
+    val alertVectorBadge = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        setPadding(dp(10), dp(10), dp(10), dp(10))
+        visibility = View.GONE
+    }
+    val currentSpeed = label("—", 24f, "#1C1C1E", true).apply {
         gravity = Gravity.CENTER
+        includeFontPadding = false
         fontFeatureSettings = "tnum"
     }
     val cameraTitle = label("測速雷達待命中", 14f, "#1C1C1E", true).apply {
@@ -98,18 +107,19 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
         visibility = View.GONE
     }
 
-    val speedUnitLabel = label("km/h", 12f, "#94A3B8").apply { gravity = Gravity.CENTER }
+    val speedUnitLabel = label("km/h", 9.5f, "#6C6C70").apply { gravity = Gravity.CENTER }
 
     val speedColumn = LinearLayout(context).apply {
         orientation = VERTICAL
         gravity = Gravity.CENTER
-        setPadding(dp(8), 0, dp(8), 0)
+        setPadding(dp(4), 0, dp(4), 0)
         addView(currentSpeed)
         addView(speedUnitLabel)
     }
     val speedRow = LinearLayout(context).apply {
         gravity = Gravity.CENTER
         addView(speedLimit)
+        addView(alertVectorBadge, LayoutParams(dp(44), dp(44)))
         addView(speedColumn)
     }
     val infoColumn = LinearLayout(context).apply {
@@ -234,8 +244,15 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
     fun applyConfig(config: OverlayDisplayConfig) {
         if (lastConfig == config) return
         val wasPoliceOverspeed = lastConfig?.let { it.isPoliceAlert && it.isOverspeed } == true
+        val modeChanged = lastConfig?.mode != config.mode
         lastConfig = config
-        roadAlert.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (config.cameraTitleText == null) 18f else 13.5f)
+        if (modeChanged && isAttachedToWindow && ValueAnimator.areAnimatorsEnabled()) {
+            try {
+                TransitionManager.beginDelayedTransition(this, AutoTransition().apply { duration = 220L })
+            } catch (_: Throwable) {
+            }
+        }
+        roadAlert.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (config.cameraTitleText == null) 16f else 13f)
         currentMode = config.mode
         val pal = tw.roadguard.aegis.ui.AppleMapTheme.palette(
             tw.roadguard.aegis.ui.AppleMapTheme.isSystemDark(context)
@@ -258,9 +275,28 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
         }
 
         if (config.mode == OverlayMode.COMPACT_SPEED) {
+            // 極簡雙圓氣泡：外殼透明，時速圓球 + 選配紅框白底速限圓球獨立浮動
+            background = null
+            elevation = 0f
+            alertVectorBadge.visibility = View.GONE
+            currentSpeed.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f)
+            speedUnitLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            speedColumn.background = tw.roadguard.aegis.ui.AppleMapTheme.oval(
+                fillColor = if (config.isOverspeed) pal.overspeedCardBg else pal.glassSurface,
+                strokeColor = if (config.isOverspeed) Color.parseColor("#80FFFFFF") else pal.glassBorder,
+                strokePx = if (config.isOverspeed) dp(2) else 1
+            )
+            speedColumn.elevation = dp(8).toFloat()
+            speedColumn.layoutParams = LayoutParams(dp(64), dp(64))
+
             if (config.speedLimitText != null) {
                 speedLimit.text = config.speedLimitText
+                speedLimit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 speedLimit.visibility = View.VISIBLE
+                speedLimit.elevation = dp(8).toFloat()
+                speedLimit.layoutParams = LayoutParams(dp(46), dp(46)).apply {
+                    marginEnd = dp(6)
+                }
             } else {
                 speedLimit.visibility = View.GONE
             }
@@ -273,19 +309,61 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
             progressTrack.visibility = View.GONE
             toggleHint.visibility = View.GONE
 
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            speedColumn.setPadding(dp(4), 0, dp(4), 0)
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+            speedColumn.setPadding(0, 0, 0, 0)
             content.layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
             layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
         } else {
+            // iOS Live Activity 橫向圓角膠囊
+            if (!isFlashingAlert) {
+                val strokeColor = when {
+                    config.isOverspeed -> Color.parseColor("#80FFFFFF")
+                    config.isPoliceAlert -> pal.amber
+                    config.isDeadReckoning -> pal.blue
+                    else -> pal.glassBorder
+                }
+                background = tw.roadguard.aegis.ui.AppleMapTheme.roundedRect(
+                    fillColor = if (config.isOverspeed) pal.overspeedCardBg else pal.glassSurface,
+                    cornerPx = dp(26).toFloat(),
+                    strokeColor = strokeColor,
+                    strokePx = if (config.isOverspeed || config.isPoliceAlert || config.isDeadReckoning) dp(1) + 1 else 1
+                )
+            }
+            elevation = dp(10).toFloat()
+            currentSpeed.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
+            speedUnitLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            speedColumn.background = null
+            speedColumn.elevation = 0f
+            speedColumn.layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT)
+
             infoColumn.visibility = View.VISIBLE
             toggleHint.visibility = View.VISIBLE
+            toggleHint.setTextColor(if (config.isOverspeed) Color.WHITE else pal.textSecondary)
 
             if (config.speedLimitText != null) {
                 speedLimit.text = config.speedLimitText
+                speedLimit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
                 speedLimit.visibility = View.VISIBLE
+                alertVectorBadge.visibility = View.GONE
             } else {
                 speedLimit.visibility = View.GONE
+                val iconRes = when {
+                    config.roadAlertText?.contains("封閉") == true -> tw.roadguard.aegis.R.drawable.ic_apple_closure
+                    config.roadAlertText?.contains("施工") == true -> tw.roadguard.aegis.R.drawable.ic_apple_warning
+                    config.cameraTitleText?.contains("雪隧") == true -> tw.roadguard.aegis.R.drawable.ic_apple_tunnel
+                    config.cameraTitleText?.contains("區間") == true -> tw.roadguard.aegis.R.drawable.ic_apple_interval
+                    else -> tw.roadguard.aegis.R.drawable.ic_apple_warning
+                }
+                val badgeBgColor = when {
+                    config.isOverspeed -> Color.parseColor("#40FFFFFF")
+                    config.roadAlertText?.contains("封閉") == true -> pal.red
+                    config.roadAlertText?.contains("施工") == true -> pal.amber
+                    else -> pal.blue
+                }
+                alertVectorBadge.setImageResource(iconRes)
+                alertVectorBadge.setColorFilter(Color.WHITE)
+                alertVectorBadge.background = tw.roadguard.aegis.ui.AppleMapTheme.oval(badgeBgColor)
+                alertVectorBadge.visibility = View.VISIBLE
             }
 
             if (config.cameraTitleText != null) {
@@ -375,8 +453,13 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
         } else View.MeasureSpec.getSize(widthMeasureSpec)
         val compact = availableWidth < dp(380) || resources.configuration.fontScale > 1.2f
         content.orientation = if (compact) VERTICAL else HORIZONTAL
-        val signSize = maxOf(dp(64), (speedLimit.paint.measureText("120") + dp(20)).toInt())
-        speedLimit.layoutParams = LayoutParams(signSize, signSize)
+        val signSize = maxOf(dp(50), (speedLimit.paint.measureText("120") + dp(16)).toInt())
+        speedLimit.layoutParams = LayoutParams(signSize, signSize).apply {
+            marginEnd = dp(8)
+        }
+        alertVectorBadge.layoutParams = LayoutParams(dp(44), dp(44)).apply {
+            marginEnd = dp(8)
+        }
         val speedRowWidth = signSize + currentSpeed.paint.measureText("120") + dp(16)
         val contentWidth = availableWidth - paddingLeft - paddingRight - toggleHint.paint.measureText(" ▾ ")
         speedRow.orientation = if (compact && speedRowWidth > contentWidth) VERTICAL else HORIZONTAL

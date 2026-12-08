@@ -4,29 +4,27 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Dark background circle -->
     <path
-        android:fillColor="#0B132B"
-        android:pathData="M0,0h108v108h-108z" />
-    <!-- Outer Aegis Shield -->
+        android:fillColor="#007AFF"
+        android:pathData="M24,6 H84 A18,18 0 0,1 102,24 V84 A18,18 0 0,1 84,102 H24 A18,18 0 0,1 6,84 V24 A18,18 0 0,1 24,6 Z" />
     <path
-        android:fillColor="#1C2541"
-        android:strokeColor="#FF3B30"
-        android:strokeWidth="4"
-        android:pathData="M54,14 L88,28 L88,54 C88,76 73,90 54,96 C35,90 20,76 20,54 L20,28 Z" />
-    <!-- Red Speed Limit Ring -->
+        android:fillColor="#28001A4D"
+        android:pathData="M54,26 C65,26 75,29.5 80.5,32.8 C81.6,33.5 82.5,34.6 82.5,36 L82.5,56.5 C82.5,73 69.8,85.5 54,91 C38.2,85.5 25.5,73 25.5,56.5 L25.5,36 C25.5,34.6 26.4,33.5 27.5,32.8 C33,29.5 43,26 54,26 Z" />
     <path
         android:fillColor="#FFFFFF"
-        android:strokeColor="#E63946"
-        android:strokeWidth="6"
-        android:pathData="M54,48 m-18,0 a18,18 0 1,0 36,0 a18,18 0 1,0 -36,0" />
-    <!-- Construction Warning Triangle Badge at bottom-right -->
+        android:pathData="M54,23 C65,23 75,26.5 80.5,29.8 C81.6,30.5 82.5,31.6 82.5,33 L82.5,53.5 C82.5,70 69.8,82.5 54,88 C38.2,82.5 25.5,70 25.5,53.5 L25.5,33 C25.5,31.6 26.4,30.5 27.5,29.8 C33,26.5 43,23 54,23 Z" />
     <path
-        android:fillColor="#FF9F1C"
-        android:strokeColor="#0B132B"
-        android:strokeWidth="2"
-        android:pathData="M74,62 L92,90 L56,90 Z" />
+        android:fillColor="#007AFF"
+        android:pathData="M49,47 L59,47 L69,75.5 C64.5,80.2 59.5,83.4 54,85.3 C48.5,83.4 43.5,80.2 39,75.5 Z" />
     <path
-        android:fillColor="#0B132B"
-        android:pathData="M72,71 h4 v9 h-4 z M72,83 h4 v4 h-4 z" />
+        android:fillColor="#FFFFFF"
+        android:pathData="M52.7,51.8 L55.3,51.8 L55.8,60 L52.2,60 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M51.9,65.5 L56.1,65.5 L56.8,77 L51.2,77 Z" />
+    <path
+        android:fillColor="#FF3B30"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.2"
+        android:pathData="M54,32.5 A7,7 0 1,0 54,46.5 A7,7 0 1,0 54,32.5 Z" />
 </vector>

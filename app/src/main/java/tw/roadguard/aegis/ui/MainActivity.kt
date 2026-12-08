@@ -116,6 +116,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var limitBadge: TextView
     private lateinit var compassTv: TextView
     private lateinit var fabCapsule: LinearLayout
+    private lateinit var fabExit: ImageView
     private lateinit var fabRecenter: ImageView
     private lateinit var fabVoice: ImageView
     private lateinit var fabNight: ImageView
@@ -593,6 +594,9 @@ class MainActivity : AppCompatActivity() {
             background = AppleMapTheme.roundedRect(pal.glassSurface, dp(16).toFloat(), pal.glassBorder, 1)
             elevation = dp(8).toFloat()
         }
+        fabExit = fabIconBtn(tw.roadguard.aegis.R.drawable.ic_apple_power, "關閉軟體") { exitAppCleanly() }.apply {
+            setColorFilter(pal.red)
+        }
         fabNight = fabIconBtn(tw.roadguard.aegis.R.drawable.ic_apple_moon, "切換日夜模式") { cycleMapMode() }
         fabVoice = fabIconBtn(tw.roadguard.aegis.R.drawable.ic_apple_speaker_on, "切換語音") { toggleVoice() }
         fabRecenter = fabIconBtn(tw.roadguard.aegis.R.drawable.ic_apple_location, "回到車頭位置") {
@@ -600,9 +604,12 @@ class MainActivity : AppCompatActivity() {
             if (mapReady) webView.evaluateJavascript("window.recenter();", null)
             styleRecenterFab()
         }
+        val sep0 = View(this).apply { setBackgroundColor(pal.separator) }
         val sep1 = View(this).apply { setBackgroundColor(pal.separator) }
         val sep2 = View(this).apply { setBackgroundColor(pal.separator) }
-        val controls = listOf(fabNight, fabVoice, fabRecenter)
+        val controls = listOf(fabExit, fabNight, fabVoice, fabRecenter)
+        fabCapsule.addView(fabExit, lp(dp(44), dp(44)))
+        fabCapsule.addView(sep0, lp(MATCH, 1))
         fabCapsule.addView(fabNight, lp(dp(44), dp(44)))
         fabCapsule.addView(sep1, lp(MATCH, 1))
         fabCapsule.addView(fabVoice, lp(dp(44), dp(44)))
@@ -611,6 +618,7 @@ class MainActivity : AppCompatActivity() {
 
         fun placeControls(horizontal: Boolean) {
             fabCapsule.orientation = if (horizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            sep0.layoutParams = if (horizontal) lp(1, MATCH) else lp(MATCH, 1)
             sep1.layoutParams = if (horizontal) lp(1, MATCH) else lp(MATCH, 1)
             sep2.layoutParams = if (horizontal) lp(1, MATCH) else lp(MATCH, 1)
             controls.forEach { it.layoutParams = lp(dp(44), dp(44)) }
@@ -1744,6 +1752,7 @@ class MainActivity : AppCompatActivity() {
         compassTv.background = AppleMapTheme.roundedRect(p.glassSurface, dp(12).toFloat(), p.glassBorder, 1)
         compassTv.setTextColor(p.textSecondary)
         fabCapsule.background = AppleMapTheme.roundedRect(p.glassSurface, dp(16).toFloat(), p.glassBorder, 1)
+        fabExit.setColorFilter(p.red)
         fabNight.setImageResource(
             if (night) tw.roadguard.aegis.R.drawable.ic_apple_moon else tw.roadguard.aegis.R.drawable.ic_apple_sun
         )

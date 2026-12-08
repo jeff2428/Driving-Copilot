@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 柔和底部陰影 -->
+    <path
+        android:fillColor="#28001A4D"
+        android:pathData="M54,28 C64,28 73,31 78,34 C79,34.6 80,35.6 80,37 L80,56 C80,71 68.5,82.5 54,87.5 C39.5,82.5 28,71 28,56 L28,37 C28,35.6 29,34.6 30,34 C35,31 44,28 54,28 Z" />
+
+    <!-- 純白圓潤盾牌 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,25 C64,25 73,28 78,31 C79,31.6 80,32.6 80,34 L80,53 C80,68 68.5,79.5 54,84.5 C39.5,79.5 28,68 28,53 L28,34 C28,32.6 29,31.6 30,31 C35,28 44,25 54,25 Z" />
+
+    <!-- 盾牌內延伸道路（Apple 藍透視梯形） -->
+    <path
+        android:fillColor="#007AFF"
+        android:pathData="M49.5,47 L58.5,47 L67.5,73 C63.5,77.2 58.9,80.1 54,81.8 C49.1,80.1 44.5,77.2 40.5,73 Z" />
+
+    <!-- 道路中央雙段白虛線 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M52.8,51.5 L55.2,51.5 L55.6,59 L52.4,59 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M52.1,64 L55.9,64 L56.5,74.5 L51.5,74.5 Z" />
+
+    <!-- 前方測速／路況警示紅點（Apple Red） -->
+    <path
+        android:fillColor="#FF3B30"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:pathData="M54,34 A6.5,6.5 0 1,0 54,47 A6.5,6.5 0 1,0 54,34 Z" />
+</vector>

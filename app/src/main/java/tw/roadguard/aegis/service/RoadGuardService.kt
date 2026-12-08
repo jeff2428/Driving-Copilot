@@ -74,7 +74,7 @@ class RoadGuardService : Service(), LocationListener {
     private var floatRoadAlertTv: TextView? = null
     private var floatContainerBg: GradientDrawable? = null
     private var floatToggleHintTv: TextView? = null
-    private var floatMuteBtnTv: TextView? = null
+    private var floatMuteBtnIv: android.widget.ImageView? = null
     private var actionsBarView: View? = null
     private var overlayAnimator: ValueAnimator? = null
 
@@ -1236,16 +1236,8 @@ class RoadGuardService : Service(), LocationListener {
         val pal = tw.roadguard.aegis.ui.AppleMapTheme.palette(
             tw.roadguard.aegis.ui.AppleMapTheme.isSystemDark(this)
         )
-        val mainPill = FloatingOverlayView(this).apply {
-            floatContainerBg = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(22).toFloat()
-                setColor(pal.glassSurface)
-                setStroke(1, pal.glassBorder)
-            }
-            background = floatContainerBg
-            elevation = dp(10).toFloat()
-        }
+        val mainPill = FloatingOverlayView(this)
+        floatContainerBg = null
 
         floatSpeedLimitTv = mainPill.speedLimit
         floatCurrentSpeedTv = mainPill.currentSpeed
@@ -1257,24 +1249,21 @@ class RoadGuardService : Service(), LocationListener {
         root.addView(mainPill)
 
         // -------------------------------------------------------------
-        // 平時隱藏的功能按鈕列：點擊懸浮視窗後展開
-        // 包含：【🔊 一鍵靜音】、【📱 返回軟體】與【🛑 關閉程式】
+        // iOS Control Center 風格 3 顆純向量圓鈕：點擊懸浮窗後展開，8 秒自動收合
         // -------------------------------------------------------------
         val actionsBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            visibility = View.GONE // 平時隱藏
-            val lp = LinearLayout.LayoutParams(
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(6)
+                topMargin = dp(8)
             }
-            layoutParams = lp
         }
         actionsBarView = actionsBar
 
-        // 8 秒無動作自動收合按鈕列，避免駕駛時持續遮擋導航地圖
         val autoCollapseRunnable = Runnable {
             if (actionsBar.visibility == View.VISIBLE) {
                 actionsBar.visibility = View.GONE
@@ -1282,18 +1271,21 @@ class RoadGuardService : Service(), LocationListener {
             }
         }
 
-        val btnMute = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+        val btnSize = dp(44)
+        val btnPad = dp(11)
+
+        val btnMute = android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+            setPadding(btnPad, btnPad, btnPad, btnPad)
+            contentDescription = "切換語音靜音"
+            elevation = dp(6).toFloat()
             styleFloatingMuteButton(this)
             setOnClickListener {
                 voiceEngine.isVoiceEnabled = !voiceEngine.isVoiceEnabled
                 styleFloatingMuteButton(this)
                 Toast.makeText(
                     this@RoadGuardService,
-                    if (voiceEngine.isVoiceEnabled) "🔊 語音警報已開啟" else "🔇 已靜音（保留懸浮視覺警示）",
+                    if (voiceEngine.isVoiceEnabled) "語音警報已開啟" else "已靜音（保留視覺警示）",
                     Toast.LENGTH_SHORT
                 ).show()
                 mainHandler.removeCallbacks(autoCollapseRunnable)
@@ -1301,26 +1293,17 @@ class RoadGuardService : Service(), LocationListener {
                 recomputeRadarState()
             }
         }
-        floatMuteBtnTv = btnMute
-        actionsBar.addView(btnMute)
+        floatMuteBtnIv = btnMute
+        actionsBar.addView(btnMute, LinearLayout.LayoutParams(btnSize, btnSize))
 
-        val btnReturn = TextView(this).apply {
-            text = "📱 返回軟體"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#EA1D4ED8")) // 質感深藍
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.parseColor("#60A5FA"))
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                leftMargin = dp(8)
-            }
+        val btnReturn = android.widget.ImageView(this).apply {
+            setImageResource(tw.roadguard.aegis.R.drawable.ic_apple_route)
+            setColorFilter(Color.WHITE)
+            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+            setPadding(btnPad, btnPad, btnPad, btnPad)
+            contentDescription = "返回主畫面"
+            elevation = dp(6).toFloat()
+            background = tw.roadguard.aegis.ui.AppleMapTheme.oval(pal.blue)
             setOnClickListener {
                 val openIntent = Intent(this@RoadGuardService, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
@@ -1330,31 +1313,21 @@ class RoadGuardService : Service(), LocationListener {
                 toggleHintTv.text = " ▾ "
             }
         }
-        actionsBar.addView(btnReturn)
+        actionsBar.addView(btnReturn, LinearLayout.LayoutParams(btnSize, btnSize).apply { leftMargin = dp(10) })
 
-        val btnClose = TextView(this).apply {
-            text = "🛑 關閉程式"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#EAB91C1C")) // 警示深紅
-                cornerRadius = dp(16).toFloat()
-                setStroke(dp(1), Color.parseColor("#F87171"))
-            }
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                leftMargin = dp(8)
-            }
-            layoutParams = lp
+        val btnClose = android.widget.ImageView(this).apply {
+            setImageResource(tw.roadguard.aegis.R.drawable.ic_apple_power)
+            setColorFilter(Color.WHITE)
+            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+            setPadding(btnPad, btnPad, btnPad, btnPad)
+            contentDescription = "關閉程式"
+            elevation = dp(6).toFloat()
+            background = tw.roadguard.aegis.ui.AppleMapTheme.oval(pal.red)
             setOnClickListener {
                 exitAppCompletely()
             }
         }
-        actionsBar.addView(btnClose)
+        actionsBar.addView(btnClose, LinearLayout.LayoutParams(btnSize, btnSize).apply { leftMargin = dp(10) })
         root.addView(actionsBar)
 
         // 文字換行或螢幕旋轉使視窗改變尺寸時，維持貼邊把手或完整可見的位置。
@@ -1518,20 +1491,19 @@ class RoadGuardService : Service(), LocationListener {
         }, 300L)
     }
 
-    private fun styleFloatingMuteButton(btn: TextView) {
-        val dp = { v: Int ->
-            TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP,
-                v.toFloat(),
-                resources.displayMetrics
-            ).toInt()
-        }
+    private fun styleFloatingMuteButton(btn: android.widget.ImageView) {
+        val pal = tw.roadguard.aegis.ui.AppleMapTheme.palette(
+            tw.roadguard.aegis.ui.AppleMapTheme.isSystemDark(this)
+        )
         val on = voiceEngine.isVoiceEnabled
-        btn.text = if (on) "🔊 語音開" else "🔇 已靜音"
-        btn.background = GradientDrawable().apply {
-            setColor(Color.parseColor(if (on) "#EA0F766E" else "#EA7F1D1D"))
-            cornerRadius = dp(16).toFloat()
-            setStroke(dp(1), Color.parseColor(if (on) "#2DD4BF" else "#FCA5A5"))
+        btn.setImageResource(
+            if (on) tw.roadguard.aegis.R.drawable.ic_apple_speaker_on else tw.roadguard.aegis.R.drawable.ic_apple_speaker_off
+        )
+        btn.setColorFilter(if (on) pal.textPrimary else Color.WHITE)
+        btn.background = if (on) {
+            tw.roadguard.aegis.ui.AppleMapTheme.oval(pal.glassSurface, pal.glassBorder, 1)
+        } else {
+            tw.roadguard.aegis.ui.AppleMapTheme.oval(pal.red)
         }
     }
 
@@ -1550,7 +1522,7 @@ class RoadGuardService : Service(), LocationListener {
         floatingParams = null
         actionsBarView = null
         floatToggleHintTv = null
-        floatMuteBtnTv = null
+        floatMuteBtnIv = null
         floatSpeedLimitTv = null
         floatCurrentSpeedTv = null
         floatCameraTitleTv = null
@@ -1620,7 +1592,7 @@ class RoadGuardService : Service(), LocationListener {
         mainHandler.post {
             val config = OverlayStateEvaluator.evaluate(snap, currentZoneStatus)
             floatingMainPill?.applyConfig(config)
-            floatMuteBtnTv?.let { styleFloatingMuteButton(it) }
+            floatMuteBtnIv?.let { styleFloatingMuteButton(it) }
 
             if (dockState != DockSide.NONE && !autoExpandedForAlert) {
                 floatToggleHintTv?.visibility = View.VISIBLE
@@ -1661,31 +1633,7 @@ class RoadGuardService : Service(), LocationListener {
                 }
             }
 
-            // 超速時整張懸浮膠囊轉為 Apple 警示紅；正常或事件則維持日夜毛玻璃＋細語意邊框
-            val pal = tw.roadguard.aegis.ui.AppleMapTheme.palette(
-                tw.roadguard.aegis.ui.AppleMapTheme.isSystemDark(this)
-            )
-            val dp2 = TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, 1.5f, resources.displayMetrics
-            ).toInt()
-            val ev = snap.nearestRoadEvent
-            if (config.isOverspeed) {
-                floatContainerBg?.setColor(pal.overspeedCardBg)
-                floatContainerBg?.setStroke(dp2, Color.parseColor("#80FFFFFF"))
-                floatCurrentSpeedTv?.setTextColor(Color.WHITE)
-            } else {
-                floatContainerBg?.setColor(pal.glassSurface)
-                floatCurrentSpeedTv?.setTextColor(pal.textPrimary)
-                val strokeColor = when {
-                    ev?.event?.severity == EventSeverity.CLOSURE && ev.distanceMeters <= 1500 -> pal.red
-                    config.isPoliceAlert -> pal.amber
-                    config.isDeadReckoning -> pal.blue
-                    config.mode == OverlayMode.ALERT -> pal.blue
-                    else -> pal.glassBorder
-                }
-                val strokeWidth = if (config.mode == OverlayMode.ALERT) dp2 else 1
-                floatContainerBg?.setStroke(strokeWidth, strokeColor)
-            }
+            // 雙圓氣泡與 Live Activity 膠囊背景與超速轉紅樣式皆由 FloatingOverlayView.applyConfig 統一管理
         }
     }
 
