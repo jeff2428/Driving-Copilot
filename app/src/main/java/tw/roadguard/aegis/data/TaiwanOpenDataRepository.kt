@@ -91,7 +91,8 @@ class TaiwanOpenDataRepository(private val context: Context) {
                         lng = lng,
                         directText = directText,
                         speedLimit = speedLimit,
-                        type = cameraType
+                        type = cameraType,
+                        roadLevel = tw.roadguard.aegis.service.CameraAlertPolicy.inferRoadLevel(address, directText, dept)
                     )
                 )
             }
@@ -101,6 +102,7 @@ class TaiwanOpenDataRepository(private val context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     val approachPaths = ApproachPathRepository(context)
+    val osmTiles = OsmTileRepository(context)
 
     data class RoadData(
         val cameras: CopyOnWriteArrayList<SpeedCamera> = CopyOnWriteArrayList(),

@@ -89,11 +89,12 @@ internal class CameraLockTracker {
     /** 目前距離最近的鎖定測速點（作為主要提醒對象）。 */
     fun primary(): Lock? = locks.values.minByOrNull { it.lastDistanceMeters }
 
-    /** 沒有鎖定、且不在「不重複提醒」記憶中（或已迴轉再次接近）時才能鎖定。 */
+    /** 沒有鎖定、且不在「不重複提醒」記憶中（或已超過 10 分鐘／離開 2 公里／已迴轉再次接近）時才能鎖定。 */
     fun canLock(cameraId: String, distanceMeters: Double, nowMs: Long): Boolean {
         if (locks.containsKey(cameraId)) return false
         val mem = memory[cameraId] ?: return true
         if (nowMs - mem.endedAtMs >= MEMORY_MS) return true
+        if (distanceMeters >= COOLDOWN_DISTANCE_METERS) return true
         return distanceMeters <= mem.endDistanceMeters - RELOCK_SHRINK_METERS
     }
 
@@ -246,9 +247,16 @@ internal class CameraLockTracker {
         memory[cameraId]?.stagesForgotten = true
     }
 
-    /** 移除過期記憶，回傳過期的 id（呼叫端應同步清除這些測速點的語音階段記憶）。 */
-    fun expireMemory(nowMs: Long): List<String> {
-        val expired = memory.filter { nowMs - it.value.endedAtMs >= MEMORY_MS }.keys.toList()
+    /** 移除過期記憶（滿 10 分鐘或已離開 2 公里），回傳過期的 id（呼叫端應同步清除這些測速點的語音階段記憶）。 */
+    fun expireMemory(nowMs: Long, currentLat: Double? = null, currentLng: Double? = null, cameraLookup: ((String) -> SpeedCamera?)? = null): List<String> {
+        val expired = memory.filter { (id, mem) ->
+            val timeExpired = nowMs - mem.endedAtMs >= MEMORY_MS
+            val distanceExpired = if (currentLat != null && currentLng != null && cameraLookup != null) {
+                val cam = cameraLookup(id)
+                cam != null && tw.roadguard.aegis.model.GeoUtils.distanceMeters(currentLat, currentLng, cam.lat, cam.lng) >= COOLDOWN_DISTANCE_METERS
+            } else false
+            timeExpired || distanceExpired
+        }.keys.toList()
         expired.forEach { memory.remove(it) }
         return expired
     }
@@ -267,6 +275,7 @@ internal class CameraLockTracker {
         const val NOT_IN_LANE_MS = 4_000L
         const val TIMEOUT_MOVING_MS = 180_000L
         const val MEMORY_MS = 600_000L
+        const val COOLDOWN_DISTANCE_METERS = 2_000.0
         const val RELOCK_SHRINK_METERS = 200.0
         const val STAGE_FORGET_DISTANCE = 500.0
         const val MOVING_SPEED_KMH = 5

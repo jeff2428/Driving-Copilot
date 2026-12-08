@@ -10,6 +10,28 @@ enum class CameraType(val label: String) {
     CUSTOM("自訂測速黑點")
 }
 
+enum class VoiceAlertMode(val label: String) {
+    CONCISE("精簡"),
+    FULL("完整"),
+    BEEP_ONLY("僅提示音")
+}
+
+enum class RoadLevel {
+    ELEVATED,
+    GROUND,
+    TUNNEL,
+    UNKNOWN;
+
+    companion object {
+        fun fromString(raw: String?): RoadLevel = when (raw?.trim()?.lowercase()) {
+            "elevated" -> ELEVATED
+            "ground" -> GROUND
+            "tunnel" -> TUNNEL
+            else -> UNKNOWN
+        }
+    }
+}
+
 data class SpeedCamera(
     val id: String,
     val city: String,
@@ -21,7 +43,8 @@ data class SpeedCamera(
     val directText: String,
     val speedLimit: Int,
     val type: CameraType,
-    val isCustom: Boolean = false
+    val isCustom: Boolean = false,
+    val roadLevel: RoadLevel = RoadLevel.UNKNOWN
 )
 
 enum class EventSeverity(val label: String, val priority: Int, val colorHex: String) {
@@ -138,7 +161,9 @@ data class RadarSnapshot(
     val intervalProgressFraction: Float = 0f,
     val intervalSpeedLimit: Int = 0,
     val hasLocationFix: Boolean = false,
-    val hasMeasuredSpeed: Boolean = false
+    val hasMeasuredSpeed: Boolean = false,
+    val osmRoadSpeedLimitKmh: Int? = null,
+    val currentRoadLevel: RoadLevel = RoadLevel.UNKNOWN
 ) {
     val displayedSpeedKmh: Int?
         get() = speedKmh.takeIf { isSimulating || isDeadReckoning || (hasLocationFix && hasMeasuredSpeed) }

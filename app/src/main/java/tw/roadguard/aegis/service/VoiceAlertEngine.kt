@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.ToneGenerator
 import android.os.Handler
 import android.os.HandlerThread
@@ -14,6 +15,7 @@ import tw.roadguard.aegis.model.CameraType
 import tw.roadguard.aegis.model.EventSeverity
 import tw.roadguard.aegis.model.RoadEvent
 import tw.roadguard.aegis.model.SpeedCamera
+import tw.roadguard.aegis.model.VoiceAlertMode
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -70,6 +72,32 @@ class VoiceAlertEngine(context: Context) : TextToSpeech.OnInitListener {
         }
         set(value) = prefs.edit().putString("in_call_alert_mode", value.name).apply()
 
+    var voiceAlertMode: VoiceAlertMode
+        get() {
+            val modeStr = prefs.getString("voice_alert_mode", VoiceAlertMode.CONCISE.name)
+            return try {
+                VoiceAlertMode.valueOf(modeStr ?: VoiceAlertMode.CONCISE.name)
+            } catch (_: Exception) {
+                VoiceAlertMode.CONCISE
+            }
+        }
+        set(value) = prefs.edit().putString("voice_alert_mode", value.name).apply()
+
+    @Volatile
+    private var externalNavGuidanceActive: Boolean = false
+    @Volatile
+    private var isSelfSpeaking: Boolean = false
+    private var playbackCallbackRegistered: Boolean = false
+
+    private val audioPlaybackCallback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
+            val hasNav = configs?.any {
+                it.audioAttributes.usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
+            } == true
+            externalNavGuidanceActive = hasNav && !isSelfSpeaking
+        }
+    }
+
     var onVisualAlertCallback: ((isUrgent: Boolean) -> Unit)? = null
     private var lastProximityBeepTimeMs: Long = 0L
 
@@ -98,6 +126,11 @@ class VoiceAlertEngine(context: Context) : TextToSpeech.OnInitListener {
         } catch (e: Exception) {
             e.printStackTrace()
         }
+        try {
+            audioManager.registerAudioPlaybackCallback(audioPlaybackCallback, mainHandler)
+            playbackCallbackRegistered = true
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onInit(status: Int) {
@@ -108,12 +141,16 @@ class VoiceAlertEngine(context: Context) : TextToSpeech.OnInitListener {
             }
             tts?.setSpeechRate(1.06f)
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
+                override fun onStart(utteranceId: String?) {
+                    isSelfSpeaking = true
+                }
                 override fun onDone(utteranceId: String?) {
+                    isSelfSpeaking = false
                     abandonAudioFocus()
                 }
 
                 override fun onError(utteranceId: String?) {
+                    isSelfSpeaking = false
                     abandonAudioFocus()
                 }
             })
@@ -174,8 +211,38 @@ class VoiceAlertEngine(context: Context) : TextToSpeech.OnInitListener {
         }
     }
 
-    fun speakNow(text: String, urgentTone: Boolean = false, flushQueue: Boolean = false) {
+    fun isExternalNavigationPlaying(): Boolean {
+        if (isSelfSpeaking) return false
+        if (externalNavGuidanceActive) return true
+        return try {
+            audioManager.activePlaybackConfigurations.any {
+                it.audioAttributes.usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun playAlertToneOnly(urgentTone: Boolean = false) {
         if (!isVoiceEnabled) return
+        if (isInCall() && inCallAlertMode == InCallAlertMode.MUTE_VISUAL) {
+            onVisualAlertCallback?.invoke(urgentTone)
+            return
+        }
+        if (urgentTone) {
+            playToneSequence(intArrayOf(ToneGenerator.TONE_PROP_ACK, ToneGenerator.TONE_PROP_BEEP2), 140)
+        } else {
+            playSingleTone(ToneGenerator.TONE_PROP_BEEP, 130)
+        }
+    }
+
+    fun speakNow(text: String, urgentTone: Boolean = false, flushQueue: Boolean = false, retryCount: Int = 0) {
+        if (!isVoiceEnabled) return
+
+        if (voiceAlertMode == VoiceAlertMode.BEEP_ONLY) {
+            playAlertToneOnly(urgentTone)
+            return
+        }
 
         if (isInCall()) {
             when (inCallAlertMode) {
@@ -183,10 +250,20 @@ class VoiceAlertEngine(context: Context) : TextToSpeech.OnInitListener {
                     onVisualAlertCallback?.invoke(urgentTone)
                     return
                 }
-                InCallAlertMode.DUCKING -> requestDuckingFocus()
+                InCallAlertMode.DUCKING -> {}
                 InCallAlertMode.NORMAL -> {}
             }
-        } else {
+        }
+
+        // Google 地圖 / 外部導航語音防疊音：非緊急播報偵測到導航語音播放中時自動延後 1.5 秒
+        if (!urgentTone && retryCount < 2 && isExternalNavigationPlaying()) {
+            mainHandler.postDelayed({
+                speakNow(text, urgentTone, flushQueue, retryCount + 1)
+            }, 1500L)
+            return
+        }
+
+        if (!isInCall() || inCallAlertMode == InCallAlertMode.DUCKING) {
             requestDuckingFocus()
         }
 
@@ -197,9 +274,15 @@ class VoiceAlertEngine(context: Context) : TextToSpeech.OnInitListener {
         }
         mainHandler.postDelayed({
             if (isTtsReady) {
+                isSelfSpeaking = true
                 val queueMode = if (flushQueue || urgentTone) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-                tts?.speak(text, queueMode, null, "UTT-${System.currentTimeMillis()}")
+                val result = tts?.speak(text, queueMode, null, "UTT-${System.currentTimeMillis()}")
+                if (result != TextToSpeech.SUCCESS) {
+                    isSelfSpeaking = false
+                    abandonAudioFocus()
+                }
             } else {
+                isSelfSpeaking = false
                 abandonAudioFocus()
             }
         }, 280L)
@@ -255,7 +338,12 @@ class VoiceAlertEngine(context: Context) : TextToSpeech.OnInitListener {
     /**
      * 神盾測速照相兩階段語音預警（依道路速限與車速動態調整預警距離，並檢查是否正在接近中）
      */
-    fun checkAndAnnounceCamera(camera: SpeedCamera, distanceMeters: Double, currentSpeedKmh: Int) {
+    fun checkAndAnnounceCamera(
+        camera: SpeedCamera,
+        distanceMeters: Double,
+        currentSpeedKmh: Int,
+        isConfirmedOverspeed: Boolean? = null
+    ) {
         val group = tw.roadguard.aegis.model.CameraAlertGroup(
             primaryCamera = camera,
             memberIds = listOf(camera.id),
@@ -264,13 +352,17 @@ class VoiceAlertEngine(context: Context) : TextToSpeech.OnInitListener {
             speedLimit = camera.speedLimit,
             typeLabel = CameraAlertQueue.displayTypeLabel(camera.type)
         )
-        checkAndAnnounceCameraGroups(listOf(group), currentSpeedKmh)
+        checkAndAnnounceCameraGroups(listOf(group), currentSpeedKmh, isConfirmedOverspeed)
     }
 
     /**
      * TASK-MULTI-03：支援單支與連續兩支測速群組的語音播報與第二組階段記憶連動。
      */
-    fun checkAndAnnounceCameraGroups(groups: List<tw.roadguard.aegis.model.CameraAlertGroup>, currentSpeedKmh: Int) {
+    fun checkAndAnnounceCameraGroups(
+        groups: List<tw.roadguard.aegis.model.CameraAlertGroup>,
+        currentSpeedKmh: Int,
+        isConfirmedOverspeed: Boolean? = null
+    ) {
         if (!isVoiceEnabled) return
         val first = groups.firstOrNull() ?: return
         val camera = first.primaryCamera
@@ -282,11 +374,11 @@ class VoiceAlertEngine(context: Context) : TextToSpeech.OnInitListener {
         val wasFirstUnannounced = cameraAlertTracker.currentStage(camera.id) == 0
         val stage = cameraAlertTracker.update(camera, first.distanceMeters, currentSpeedKmh) ?: return
         val effectiveLimit = CameraAlertQueue.effectiveSpeedLimit(groups, currentSpeedKmh) ?: first.speedLimit
-        val isOver = currentSpeedKmh > (effectiveLimit + overspeedToleranceKmh)
+        val isOver = isConfirmedOverspeed ?: (currentSpeedKmh > (effectiveLimit + overspeedToleranceKmh))
         val overspeedBeepDist = CameraAlertPolicy.thresholds(camera, currentSpeedKmh).beepMeters
 
         if (stage > 0) {
-            val msg = if (wasFirstUnannounced && second != null) {
+            val fullMsg = if (wasFirstUnannounced && second != null) {
                 second.memberIds.forEach { id ->
                     cameraAlertTracker.markStage1Announced(id, second.distanceMeters)
                 }
@@ -294,7 +386,19 @@ class VoiceAlertEngine(context: Context) : TextToSpeech.OnInitListener {
             } else {
                 CameraAlertPolicy.message(camera.copy(speedLimit = first.speedLimit), stage, first.distanceMeters, isOver)
             }
-            speakNow(msg, urgentTone = isOver, flushQueue = isOver)
+            val action = CameraAlertPolicy.resolveVoiceAction(
+                mode = voiceAlertMode,
+                camera = camera,
+                stage = stage,
+                distanceMeters = first.distanceMeters,
+                isOver = isOver,
+                fullMessage = fullMsg
+            )
+            if (action.speechText != null) {
+                speakNow(action.speechText, urgentTone = action.urgentTone, flushQueue = action.urgentTone)
+            } else if (action.playTone) {
+                playAlertToneOnly(urgentTone = action.urgentTone)
+            }
         }
 
         // 若持續超速且在近距離內，每 4.5 秒發出神盾急促超速音
@@ -413,6 +517,12 @@ class VoiceAlertEngine(context: Context) : TextToSpeech.OnInitListener {
         announcedTunnelDirection = null
     }
 
+    internal fun speakTunnelDecision(decision: HsuehshanTunnelEngine.LaneDecision) {
+        if (!isVoiceEnabled || !isTunnelLaneAlertEnabled) return
+        if (!decision.shouldSpeak || decision.speechText.isBlank()) return
+        speakNow(decision.speechText, urgentTone = false)
+    }
+
     /** 清除單一測速點的播報記憶，下次接近會重新完整提醒（TASK-CURVE-03／VOICE-01）。 */
     fun forgetCamera(cameraId: String) {
         cameraAlertTracker.forget(cameraId)
@@ -458,6 +568,13 @@ class VoiceAlertEngine(context: Context) : TextToSpeech.OnInitListener {
     }
 
     fun shutdown() {
+        try {
+            if (playbackCallbackRegistered) {
+                audioManager.unregisterAudioPlaybackCallback(audioPlaybackCallback)
+                playbackCallbackRegistered = false
+            }
+        } catch (_: Throwable) {
+        }
         try {
             toneHandler.removeCallbacksAndMessages(null)
             toneHandler.post {

@@ -193,6 +193,29 @@ def compute_camera_key(lat: float, lng: float, direct: str, limit: int) -> str:
     return f"C-{digest}"
 
 
+_ELEVATED_RE = re.compile(
+    r"國道[一二三四五六七八九十0-9]|國[一二三四五六七八九十0-9]|高速公路|高架|快速道路|快速公路|"
+    r"台6[1-8]|台7[2-8]|台8[2-8]|市民大道高架|建國高架|新生高架|洲美|環河快|環東|水源快速"
+)
+_GROUND_OVERRIDE_RE = re.compile(r"橋下|平面|路口|街口|巷口|機慢車|方向")
+
+
+def infer_road_level(address: str, direct_text: str = "", dept: str = "") -> str:
+    """依道路描述推斷路層（elevated / ground / tunnel / unknown），絕不儲存 OSM way_id。"""
+    text = f"{address} {direct_text}".strip()
+    if not text:
+        return "unknown"
+    if "隧道" in address and "隧道口" not in address and "隧道前" not in address:
+        return "tunnel"
+    if _GROUND_OVERRIDE_RE.search(address):
+        return "ground"
+    if _ELEVATED_RE.search(address) or dept.startswith("國道"):
+        return "elevated"
+    if any(k in address for k in ("路", "街", "巷", "段", "縣道", "鄉道", "省道", "台")):
+        return "ground"
+    return "unknown"
+
+
 def refine_coarse_coord(lat: float, lng: float, area: str, road: str, comment: str, src: str):
     is_coarse = (abs(lat - 24.2) < 0.001 and abs(lng - 120.52) < 0.001) or (lat == 0.0 or lng == 0.0)
     if not is_coarse:
@@ -279,6 +302,7 @@ def update_cameras():
             "direct": direct,
             "limit": limit,
             "type": cam_type,
+            "road_level": infer_road_level(address, direct, dept),
         })
 
     if len(cameras_json) <= 500:
@@ -306,6 +330,7 @@ def update_cameras():
             "direct": direct,
             "limit": limit,
             "type": cam_type,
+            "road_level": infer_road_level(address, direct, dept),
         })
 
     # 加入台灣經常出沒移動式測速取締熱點（與所有圖資一併清洗、合併、更新）
@@ -330,6 +355,7 @@ def update_cameras():
             "direct": direct,
             "limit": limit,
             "type": cam_type,
+            "road_level": infer_road_level(address, direct, dept),
         })
 
     # 輸出標準化 CSV

@@ -55,6 +55,7 @@ internal object OverlayStateEvaluator {
                 mode = OverlayMode.COMPACT_SPEED,
                 speedText = snap.displayedSpeedKmh?.toString() ?: "—",
                 isOverspeed = false,
+                speedLimitText = snap.osmRoadSpeedLimitKmh?.toString(),
                 progressFraction = 0f,
                 isDeadReckoning = false
             )

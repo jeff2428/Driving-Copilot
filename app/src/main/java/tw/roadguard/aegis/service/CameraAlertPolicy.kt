@@ -2,7 +2,9 @@ package tw.roadguard.aegis.service
 
 import tw.roadguard.aegis.model.CameraAlertGroup
 import tw.roadguard.aegis.model.CameraType
+import tw.roadguard.aegis.model.RoadLevel
 import tw.roadguard.aegis.model.SpeedCamera
+import tw.roadguard.aegis.model.VoiceAlertMode
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -29,6 +31,39 @@ internal object CameraAlertPolicy {
 
     private val freewayName = Regex("國道[一二三四五六七八九十0-9]|國[一二三四五六七八九十0-9]|高速公路")
     private val elevatedRegex = Regex("高架|快速|台6[1-8]|台7[2-8]|台8[2-8]|市民大道高架|建國高架|新生高架|洲美|環河快|環東|水源快速")
+
+    fun inferRoadLevel(address: String, directText: String = "", dept: String = ""): RoadLevel {
+        val text = "$address $directText".trim()
+        if (text.isEmpty()) return RoadLevel.UNKNOWN
+        if (address.contains("隧道") && !address.contains("隧道口") && !address.contains("隧道前")) {
+            return RoadLevel.TUNNEL
+        }
+        if (address.contains("橋下") || address.contains("平面") || address.contains("路口") ||
+            address.contains("街口") || address.contains("巷口") || address.contains("機慢車") ||
+            address.contains("方向")
+        ) {
+            return RoadLevel.GROUND
+        }
+        if (freewayName.containsMatchIn(address) || elevatedRegex.containsMatchIn(address) || dept.startsWith("國道")) {
+            return RoadLevel.ELEVATED
+        }
+        if (listOf("路", "街", "巷", "段", "縣道", "鄉道", "省道", "台").any(address::contains)) {
+            return RoadLevel.GROUND
+        }
+        return RoadLevel.UNKNOWN
+    }
+
+    /**
+     * 依 OSM 行駛路層與照相點 roadLevel 進行跨層誤報壓制；
+     * 若任一方為 UNKNOWN 或未命中 OSM 路網，則降級保留提醒（寧可多報不漏報）。
+     */
+    fun shouldSuppressByRoadLevel(currentRoadLevel: RoadLevel?, cameraRoadLevel: RoadLevel): Boolean {
+        if (currentRoadLevel == null || currentRoadLevel == RoadLevel.UNKNOWN || cameraRoadLevel == RoadLevel.UNKNOWN) {
+            return false
+        }
+        return (currentRoadLevel == RoadLevel.ELEVATED && cameraRoadLevel == RoadLevel.GROUND) ||
+            (currentRoadLevel == RoadLevel.GROUND && cameraRoadLevel == RoadLevel.ELEVATED)
+    }
 
     fun isFreeway(camera: SpeedCamera): Boolean {
         val road = camera.address
@@ -189,6 +224,84 @@ internal object CameraAlertPolicy {
         } else {
             "${prefix}前方連續兩處取締：$d1${first.typeLabel}，速限 ${first.speedLimit}；$d2${second.typeLabel}，速限 ${second.speedLimit}。"
         }
+    }
+
+    data class VoiceAction(
+        val playTone: Boolean,
+        val urgentTone: Boolean,
+        val speechText: String?
+    )
+
+    fun isSpeedCameraType(type: CameraType): Boolean =
+        type != CameraType.TECH
+
+    fun conciseTechMessage(camera: SpeedCamera, distanceMeters: Double, isOver: Boolean): String {
+        val meters = ((distanceMeters / 50).toInt() * 50).coerceAtLeast(50)
+        val dist = spokenDistance(meters)
+        val techType = parseTechEnforcementType(camera)
+        val kind = if (techType == TechType.GENERAL) "科技執法" else techType.label
+        val tail = if (isOver) "，請減速" else "，請注意"
+        return "前方 $dist，$kind$tail"
+    }
+
+    /**
+     * 依語音模式（精簡／完整／僅提示音）決定本次階段切換要播放的提示音與語音內容。
+     */
+    fun resolveVoiceAction(
+        mode: VoiceAlertMode,
+        camera: SpeedCamera,
+        stage: Int,
+        distanceMeters: Double,
+        isOver: Boolean,
+        fullMessage: String
+    ): VoiceAction {
+        if (stage <= 0) return VoiceAction(playTone = false, urgentTone = false, speechText = null)
+        return when (mode) {
+            VoiceAlertMode.BEEP_ONLY -> VoiceAction(playTone = true, urgentTone = isOver, speechText = null)
+            VoiceAlertMode.FULL -> VoiceAction(playTone = true, urgentTone = isOver, speechText = fullMessage)
+            VoiceAlertMode.CONCISE -> {
+                if (isSpeedCameraType(camera.type)) {
+                    when {
+                        isOver -> VoiceAction(playTone = true, urgentTone = true, speechText = "請減速！")
+                        stage == 1 -> VoiceAction(playTone = true, urgentTone = false, speechText = null)
+                        else -> VoiceAction(playTone = false, urgentTone = false, speechText = null)
+                    }
+                } else {
+                    VoiceAction(
+                        playTone = true,
+                        urgentTone = isOver,
+                        speechText = conciseTechMessage(camera, distanceMeters, isOver)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 連續超速防抖確認器：須持續超速達指定時間（預設 3 秒）才確認為超速，防止單次 GPS 跳點誤報。
+ */
+internal class OverspeedDebouncer(private val confirmDurationMs: Long = 3_000L) {
+    private var overspeedStartMs: Long? = null
+
+    fun update(rawOverspeed: Boolean, nowMs: Long, immediate: Boolean = false): Boolean {
+        if (!rawOverspeed) {
+            overspeedStartMs = null
+            return false
+        }
+        if (immediate) {
+            if (overspeedStartMs == null) overspeedStartMs = nowMs
+            return true
+        }
+        val start = overspeedStartMs ?: run {
+            overspeedStartMs = nowMs
+            nowMs
+        }
+        return (nowMs - start) >= confirmDurationMs
+    }
+
+    fun reset() {
+        overspeedStartMs = null
     }
 }
 

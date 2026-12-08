@@ -1153,6 +1153,17 @@ class MainActivity : AppCompatActivity() {
 
         val g1 = settingsGroup()
         g1.addView(sectionTitle("語音與警示"))
+        val voiceModes = listOf(VoiceAlertMode.CONCISE, VoiceAlertMode.FULL, VoiceAlertMode.BEEP_ONLY)
+        val currentVoiceMode = s?.voiceEngine?.voiceAlertMode ?: VoiceAlertMode.CONCISE
+        g1.addView(labeledChips(
+            "語音提醒模式",
+            listOf("精簡", "完整", "僅提示音"),
+            voiceModes.indexOf(currentVoiceMode).coerceAtLeast(0)
+        ) { i ->
+            svc?.voiceEngine?.voiceAlertMode = voiceModes[i]
+            openPanel(Panel.NONE); openPanel(Panel.SETTINGS)
+        })
+        g1.addView(divider(), lp(MATCH, 1))
         val tol = s?.voiceEngine?.overspeedToleranceKmh ?: 10
         g1.addView(labeledChips("超速提醒寬限", listOf("不寬限", "+5", "+10"), listOf(0, 5, 10).indexOf(tol).coerceAtLeast(0)) { i ->
             svc?.voiceEngine?.overspeedToleranceKmh = listOf(0, 5, 10)[i]
@@ -1189,6 +1200,21 @@ class MainActivity : AppCompatActivity() {
         g1.addView(divider(), lp(MATCH, 1))
         g1.addView(switchRow("雪隧進洞前車道建議", "進入雪山隧道前 2.5km 語音提醒走內側或外側行車順暢", s?.voiceEngine?.isTunnelLaneAlertEnabled ?: true) {
             svc?.voiceEngine?.isTunnelLaneAlertEnabled = it
+        })
+        g1.addView(divider(), lp(MATCH, 1))
+        val btPrefs = tw.roadguard.aegis.service.BluetoothAutoStartPrefs(this)
+        g1.addView(switchRow("車用藍牙自動啟停", "連線指定車機自動啟動，斷線 2 分鐘自動停止省電", btPrefs.isEnabled) {
+            btPrefs.isEnabled = it
+            if (it && btPrefs.targetAddress.isNullOrBlank()) {
+                showBluetoothDevicePickerDialog()
+            }
+        })
+        g1.addView(divider(), lp(MATCH, 1))
+        g1.addView(actionRow(
+            "指定車用藍牙裝置",
+            btPrefs.targetName?.let { "已指定：$it" } ?: "尚未指定（點擊選擇已配對車機）"
+        ) {
+            showBluetoothDevicePickerDialog()
         })
         panelHost.addView(g1, lp(MATCH, WRAP).apply { bottomMargin = dp(12) })
 
@@ -1752,5 +1778,40 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-
+    @SuppressLint("MissingPermission")
+    private fun showBluetoothDevicePickerDialog() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 2042)
+            Toast.makeText(this, "請允許「鄰近裝置」權限以讀取已配對的車用藍牙", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val bm = getSystemService(Context.BLUETOOTH_SERVICE) as? android.bluetooth.BluetoothManager
+        val devices = bm?.adapter?.bondedDevices?.toList().orEmpty()
+        if (devices.isEmpty()) {
+            Toast.makeText(this, "找不到已配對的藍牙裝置，請先於系統藍牙配對車機", Toast.LENGTH_LONG).show()
+            return
+        }
+        val labels = devices.map { "${it.name ?: "未命名裝置"} (${it.address})" }.toTypedArray()
+        val btPrefs = tw.roadguard.aegis.service.BluetoothAutoStartPrefs(this)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("選擇車用藍牙裝置")
+            .setItems(labels) { _, idx ->
+                val chosen = devices[idx]
+                btPrefs.targetAddress = chosen.address
+                btPrefs.targetName = chosen.name ?: chosen.address
+                btPrefs.isEnabled = true
+                Toast.makeText(this, "已指定車機：${btPrefs.targetName}", Toast.LENGTH_SHORT).show()
+                openPanel(Panel.NONE); openPanel(Panel.SETTINGS)
+            }
+            .setNeutralButton("清除指定") { _, _ ->
+                btPrefs.targetAddress = null
+                btPrefs.targetName = null
+                btPrefs.isEnabled = false
+                openPanel(Panel.NONE); openPanel(Panel.SETTINGS)
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
 }

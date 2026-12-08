@@ -8,6 +8,7 @@ import tw.roadguard.aegis.model.GeoUtils
 import tw.roadguard.aegis.model.RoadCategory
 import tw.roadguard.aegis.model.RoadEvent
 import tw.roadguard.aegis.model.SpeedCamera
+import tw.roadguard.aegis.model.VoiceAlertMode
 
 class CameraAlertPolicyTest {
     private fun camera(
@@ -370,5 +371,74 @@ class CameraAlertPolicyTest {
         tracker.markStage1Announced(camB.id, 700.0)
         assertEquals(0, tracker.update(camB, 600.0, 100))
         assertEquals(2, tracker.update(camB, 380.0, 100))
+    }
+
+    @Test fun voiceAlertModesResolveActionsCorrectly() {
+        val fixedCam = camera(CameraType.FIXED, "國道一號南向100公里", 100)
+        val techCam = camera(CameraType.TECH, "中正路闖紅燈科技執法", 50)
+        val fullMsg = "完整測試語音"
+
+        // CONCISE 模式：測速類未超速第1次只響提示音、第2次靜默；超速播「請減速！」
+        val c1 = CameraAlertPolicy.resolveVoiceAction(VoiceAlertMode.CONCISE, fixedCam, 1, 800.0, false, fullMsg)
+        assertTrue(c1.playTone)
+        assertNull(c1.speechText)
+
+        val c2 = CameraAlertPolicy.resolveVoiceAction(VoiceAlertMode.CONCISE, fixedCam, 2, 300.0, false, fullMsg)
+        assertFalse(c2.playTone)
+        assertNull(c2.speechText)
+
+        val cOver = CameraAlertPolicy.resolveVoiceAction(VoiceAlertMode.CONCISE, fixedCam, 2, 300.0, true, fullMsg)
+        assertTrue(cOver.playTone)
+        assertTrue(cOver.urgentTone)
+        assertEquals("請減速！", cOver.speechText)
+
+        // CONCISE 模式：闖紅燈與科技執法即使未超速仍播簡短語音
+        val techAction = CameraAlertPolicy.resolveVoiceAction(VoiceAlertMode.CONCISE, techCam, 1, 300.0, false, fullMsg)
+        assertTrue(techAction.playTone)
+        assertNotNull(techAction.speechText)
+        assertTrue(techAction.speechText!!.contains("闖紅燈"))
+
+        // FULL 模式：一律播完整語音
+        val fullAction = CameraAlertPolicy.resolveVoiceAction(VoiceAlertMode.FULL, fixedCam, 1, 800.0, false, fullMsg)
+        assertTrue(fullAction.playTone)
+        assertEquals(fullMsg, fullAction.speechText)
+
+        // BEEP_ONLY 模式：僅提示音，不播語音
+        val beepAction = CameraAlertPolicy.resolveVoiceAction(VoiceAlertMode.BEEP_ONLY, techCam, 1, 300.0, true, fullMsg)
+        assertTrue(beepAction.playTone)
+        assertTrue(beepAction.urgentTone)
+        assertNull(beepAction.speechText)
+    }
+
+    @Test fun overspeedDebouncerRequiresThreeConsecutiveSecondsAndResetsImmediately() {
+        val debouncer = OverspeedDebouncer(3_000L)
+        assertFalse(debouncer.update(true, 1_000L))
+        assertFalse(debouncer.update(true, 3_500L))
+        assertTrue(debouncer.update(true, 4_000L))
+        // 降速立即重置
+        assertFalse(debouncer.update(false, 4_500L))
+        // 重新超速需再等 3 秒
+        assertFalse(debouncer.update(true, 5_000L))
+        assertTrue(debouncer.update(true, 8_000L))
+        // 模擬模式可即時觸發
+        debouncer.reset()
+        assertTrue(debouncer.update(true, 9_000L, immediate = true))
+    }
+
+    @Test fun lockTrackerRespectsTenMinutesAndTwoKmCooldown() {
+        val tracker = CameraLockTracker()
+        val cam = camera(CameraType.FIXED, "國道一號南向100公里", 100).copy(id = "C-COOLDOWN")
+        tracker.lock(cam, CameraLockTracker.Observation.straight(100.0, 0.0), 0L)
+        assertNull(tracker.update(cam.id, CameraLockTracker.Observation.straight(5.0, 0.0), 80, true, 48.0, true, 5_000L))
+        assertNull(tracker.update(cam.id, CameraLockTracker.Observation.straight(15.0, 150.0), 80, true, 48.0, true, 7_000L))
+        val ended = tracker.update(cam.id, CameraLockTracker.Observation.straight(25.0, 150.0), 80, true, 48.0, true, 10_000L)
+        assertEquals(CameraLockTracker.EndReason.PASSED, ended?.reason)
+
+        // 10 分鐘內且距離 < 2 公里（未迴轉縮短 200m）不可再鎖定
+        assertFalse(tracker.canLock(cam.id, 100.0, 100_000L))
+        // 離開 >= 2000 公尺解除冷卻
+        assertTrue(tracker.canLock(cam.id, 2_000.0, 100_000L))
+        // 滿 10 分鐘解除冷卻
+        assertTrue(tracker.canLock(cam.id, 100.0, 10_000L + CameraLockTracker.MEMORY_MS))
     }
 }
