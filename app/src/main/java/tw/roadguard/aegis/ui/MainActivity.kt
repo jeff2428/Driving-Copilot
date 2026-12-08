@@ -56,19 +56,21 @@ import kotlin.math.roundToInt
  */
 class MainActivity : AppCompatActivity() {
 
-    // ---------- 配色（駕駛介面：深色外框 + 高對比語意色） ----------
-    private val cBg = "#0F172A"
-    private val cCard = "#111827"
-    private val cField = "#1E293B"
-    private val cLine = "#334155"
-    private val cText = "#F8FAFC"
-    private val cSub = "#94A3B8"
-    private val cBlue = "#2563EB"
-    private val cRed = "#E11D48"
-    private val cAmber = "#F59E0B"
-    private val cPurple = "#7C3AED"
-    private val cGreen = "#10B981"
-    private val cSlate = "#64748B"
+    // ---------- Apple Maps 日夜自適應色票 ----------
+    private val pal: AppleMapTheme.Palette
+        get() = AppleMapTheme.palette(isNightNow())
+    private val cBg: String get() = if (isNightNow()) "#000000" else "#F2F2F7"
+    private val cCard: String get() = if (isNightNow()) "#1C1C1E" else "#FFFFFF"
+    private val cField: String get() = if (isNightNow()) "#2C2C2E" else "#E5E5EA"
+    private val cLine: String get() = if (isNightNow()) "#38383A" else "#D1D1D6"
+    private val cText: String get() = if (isNightNow()) "#FFFFFF" else "#1C1C1E"
+    private val cSub: String get() = if (isNightNow()) "#AEAEB2" else "#6C6C70"
+    private val cBlue: String get() = if (isNightNow()) "#0A84FF" else "#007AFF"
+    private val cRed: String get() = if (isNightNow()) "#FF453A" else "#FF3B30"
+    private val cAmber: String get() = if (isNightNow()) "#FF9F0A" else "#FF9500"
+    private val cPurple: String get() = if (isNightNow()) "#BF5AF2" else "#AF52DE"
+    private val cGreen: String get() = if (isNightNow()) "#30D158" else "#34C759"
+    private val cSlate: String get() = "#8E8E93"
 
     private enum class Panel { NONE, NEARBY, REPORT, TRACE, SETTINGS }
 
@@ -95,7 +97,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var idleChip: TextView
     private lateinit var alertCard: LinearLayout
     private lateinit var alertCardBg: GradientDrawable
+    private lateinit var alertIconBox: FrameLayout
     private lateinit var alertIcon: TextView
+    private lateinit var alertIconVector: ImageView
     private lateinit var alertDist: TextView
     private lateinit var alertType: TextView
     private lateinit var alertDrBadge: TextView
@@ -108,11 +112,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var speedCircle: LinearLayout
     private lateinit var speedCircleBg: GradientDrawable
     private lateinit var speedTv: TextView
+    private lateinit var speedUnitTv: TextView
     private lateinit var limitBadge: TextView
     private lateinit var compassTv: TextView
-    private lateinit var fabRecenter: TextView
-    private lateinit var fabVoice: TextView
-    private lateinit var fabNight: TextView
+    private lateinit var fabCapsule: LinearLayout
+    private lateinit var fabRecenter: ImageView
+    private lateinit var fabVoice: ImageView
+    private lateinit var fabNight: ImageView
+    private lateinit var bottomSheetView: LinearLayout
+    private lateinit var bottomHandle: View
     private lateinit var panelScroll: ScrollView
     private lateinit var panelHost: LinearLayout
     private lateinit var navItems: List<Pair<Panel, LinearLayout>>
@@ -360,10 +368,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun sevGlyph(s: EventSeverity) = when (s) {
-        EventSeverity.CLOSURE -> "⛔"
-        EventSeverity.CONSTRUCTION -> "🚧"
-        EventSeverity.HAZARD -> "⚠️"
-        EventSeverity.CONGESTION -> "🚗"
+        EventSeverity.CLOSURE -> "封"
+        EventSeverity.CONSTRUCTION -> "工"
+        EventSeverity.HAZARD -> "警"
+        EventSeverity.CONGESTION -> "塞"
+    }
+
+    private fun sevIconRes(s: EventSeverity): Int = when (s) {
+        EventSeverity.CLOSURE -> tw.roadguard.aegis.R.drawable.ic_apple_closure
+        EventSeverity.CONSTRUCTION -> tw.roadguard.aegis.R.drawable.ic_apple_warning
+        EventSeverity.HAZARD -> tw.roadguard.aegis.R.drawable.ic_apple_warning
+        EventSeverity.CONGESTION -> tw.roadguard.aegis.R.drawable.ic_apple_route
     }
 
     private fun sevColor(s: EventSeverity) = when (s) {
@@ -482,32 +497,42 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(12), dp(10), dp(12), 0)
         }
 
-        simPill = tv("模擬試駕", 12f, "#1F1300", true).apply {
-            background = rounded("#FDE047", 14)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+        simPill = tv("模擬試駕", 12f, "#FFFFFF", true).apply {
+            background = AppleMapTheme.roundedRect(pal.amber, dp(14).toFloat())
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            elevation = dp(4).toFloat()
             visibility = View.GONE
         }
         wrap.addView(simPill, lp(WRAP, WRAP).apply { bottomMargin = dp(8); gravity = Gravity.CENTER_HORIZONTAL })
 
         idleChip = tv(if (hasLocationPermission()) "定位已授權・待機" else "尚未開啟定位", 13f, cText, true).apply {
-            background = rounded(cCard, 14, cLine)
-            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = AppleMapTheme.roundedRect(pal.glassSurface, dp(18).toFloat(), pal.glassBorder, 1)
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            elevation = dp(6).toFloat()
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
         wrap.addView(idleChip, lp(WRAP, WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL })
 
-        alertCardBg = glassGradient(intArrayOf(color("#F50B132B"), color("#EB1E293B")), 18, cAmber, 2)
+        alertCardBg = AppleMapTheme.roundedRect(pal.glassSurface, dp(22).toFloat(), pal.glassBorder, 1)
         alertCard = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = alertCardBg
-            setPadding(dp(12), dp(12), dp(14), dp(12))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
             visibility = View.GONE
-            elevation = dp(8).toFloat()
+            elevation = dp(10).toFloat()
         }
-        alertIcon = tv("🚧", 26f, cText, true).apply { gravity = Gravity.CENTER }
-        alertCard.addView(alertIcon, lp(dp(56), dp(56)))
+        alertIconBox = FrameLayout(this)
+        alertIcon = tv("", 22f, "#1C1C1E", true).apply { gravity = Gravity.CENTER }
+        alertIconVector = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            visibility = View.GONE
+        }
+        alertIconBox.addView(alertIcon, FrameLayout.LayoutParams(MATCH, MATCH))
+        alertIconBox.addView(alertIconVector, FrameLayout.LayoutParams(MATCH, MATCH))
+        alertCard.addView(alertIconBox, lp(dp(52), dp(52)))
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -517,79 +542,86 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.BOTTOM
         }
-        alertDist = tv("1.9 公里", 26f, cText, true)
+        alertDist = tv("1.9 公里", 26f, cText, true).apply { fontFeatureSettings = "tnum" }
         alertType = tv("道路施工", 14f, cAmber, true).apply { setPadding(dp(8), 0, 0, dp(3)) }
         distRow.addView(alertDist, lp(WRAP, WRAP))
         distRow.addView(alertType, lp(0, WRAP, 1f))
         col.addView(distRow)
 
-        alertDrBadge = tv("📡 隧道盲區慣性推估中", 11f, "#E0F2FE", true).apply {
-            background = rounded("#0284C7", 8)
+        alertDrBadge = tv("隧道推估中", 11f, "#FFFFFF", true).apply {
+            background = AppleMapTheme.roundedRect(pal.blue, dp(8).toFloat())
             setPadding(dp(8), dp(2), dp(8), dp(2))
             visibility = View.GONE
         }
         col.addView(alertDrBadge, lp(WRAP, WRAP).apply { topMargin = dp(2); bottomMargin = dp(2) })
 
         alertTitle = tv("", 15f, cText, true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
-        alertDesc = tv("", 12.5f, "#CBD5E1").apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+        alertDesc = tv("", 12.5f, cSub).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
         alertSecondary = tv("", 12f, cSub, true).apply {
             maxLines = 2; ellipsize = TextUtils.TruncateAt.END; visibility = View.GONE
             setPadding(0, dp(4), 0, 0)
         }
-        alertProgressFillBg = rounded("#38BDF8", 3)
+        alertProgressFillBg = AppleMapTheme.roundedRect(pal.blue, dp(3).toFloat())
         alertProgressFill = View(this).apply { background = alertProgressFillBg }
         alertProgressTrack = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             weightSum = 1.0f
-            background = rounded("#334155", 3)
+            background = AppleMapTheme.roundedRect(pal.progressTrack, dp(3).toFloat())
             addView(alertProgressFill, lp(0, MATCH, 0f))
             visibility = View.GONE
         }
         col.addView(alertTitle)
         col.addView(alertDesc)
         col.addView(alertSecondary)
-        col.addView(alertProgressTrack, lp(MATCH, dp(5)).apply { topMargin = dp(6) })
+        col.addView(alertProgressTrack, lp(MATCH, dp(4)).apply { topMargin = dp(8) })
         alertCard.addView(col, lp(0, WRAP, 1f))
         wrap.addView(alertCard, lp(MATCH, WRAP))
         return wrap
     }
 
-    private fun fab(text: String, onClick: () -> Unit) = tv(text, 13f, cText, true).apply {
-        gravity = Gravity.CENTER
-        background = oval("#F2111827", cLine, 1)
-        elevation = dp(4).toFloat()
+    private fun fabIconBtn(resId: Int, desc: String, onClick: () -> Unit) = ImageView(this).apply {
+        setImageResource(resId)
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        setPadding(dp(11), dp(11), dp(11), dp(11))
+        contentDescription = desc
         setOnClickListener { onClick() }
     }
 
     private fun buildFabColumn(): View {
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fabNight = fab("日夜") { cycleMapMode() }
-        fabVoice = fab("語音") { toggleVoice() }
-        fabRecenter = fab("回中") {
+        fabCapsule = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = AppleMapTheme.roundedRect(pal.glassSurface, dp(16).toFloat(), pal.glassBorder, 1)
+            elevation = dp(8).toFloat()
+        }
+        fabNight = fabIconBtn(tw.roadguard.aegis.R.drawable.ic_apple_moon, "切換日夜模式") { cycleMapMode() }
+        fabVoice = fabIconBtn(tw.roadguard.aegis.R.drawable.ic_apple_speaker_on, "切換語音") { toggleVoice() }
+        fabRecenter = fabIconBtn(tw.roadguard.aegis.R.drawable.ic_apple_location, "回到車頭位置") {
             following = true
             if (mapReady) webView.evaluateJavascript("window.recenter();", null)
             styleRecenterFab()
         }
+        val sep1 = View(this).apply { setBackgroundColor(pal.separator) }
+        val sep2 = View(this).apply { setBackgroundColor(pal.separator) }
         val controls = listOf(fabNight, fabVoice, fabRecenter)
-        for (view in controls) {
-            col.addView(view, lp(dp(52), dp(48)))
-        }
+        fabCapsule.addView(fabNight, lp(dp(44), dp(44)))
+        fabCapsule.addView(sep1, lp(MATCH, 1))
+        fabCapsule.addView(fabVoice, lp(dp(44), dp(44)))
+        fabCapsule.addView(sep2, lp(MATCH, 1))
+        fabCapsule.addView(fabRecenter, lp(dp(44), dp(44)))
+
         fun placeControls(horizontal: Boolean) {
-            col.orientation = if (horizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            controls.forEachIndexed { index, view ->
-                val spacing = if (index == 0) 0 else dp(8)
-                view.layoutParams = lp(dp(52), dp(48)).apply {
-                    if (horizontal) marginStart = spacing else topMargin = spacing
-                }
-            }
+            fabCapsule.orientation = if (horizontal) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            sep1.layoutParams = if (horizontal) lp(1, MATCH) else lp(MATCH, 1)
+            sep2.layoutParams = if (horizontal) lp(1, MATCH) else lp(MATCH, 1)
+            controls.forEach { it.layoutParams = lp(dp(44), dp(44)) }
         }
         placeControls(resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
         root.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
             val horizontal = right - left > bottom - top
-            if (horizontal != (col.orientation == LinearLayout.HORIZONTAL)) placeControls(horizontal)
+            if (horizontal != (fabCapsule.orientation == LinearLayout.HORIZONTAL)) placeControls(horizontal)
         }
         styleRecenterFab()
-        return col
+        return fabCapsule
     }
 
     private fun buildSpeedometer(): View {
@@ -598,92 +630,96 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
         }
         val box = FrameLayout(this)
-        speedCircleBg = glassOval(intArrayOf(color("#F50B132B"), color("#EB1E293B")), "#38BDF8", 3)
+        speedCircleBg = AppleMapTheme.oval(pal.glassSurface, pal.glassBorder, 1)
         speedCircle = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             background = speedCircleBg
             elevation = dp(8).toFloat()
         }
-        speedTv = tv("—", 34f, cText, true).apply {
+        speedTv = tv("—", 32f, cText, true).apply {
             gravity = Gravity.CENTER
             includeFontPadding = false
             fontFeatureSettings = "tnum"
             if (resources.configuration.fontScale > 1.2f) {
-                setAutoSizeTextTypeUniformWithConfiguration(18, 34, 1, TypedValue.COMPLEX_UNIT_SP)
+                setAutoSizeTextTypeUniformWithConfiguration(18, 32, 1, TypedValue.COMPLEX_UNIT_SP)
             }
         }
+        speedUnitTv = tv("km/h", 10.5f, cSub).apply { gravity = Gravity.CENTER }
         speedCircle.addView(speedTv)
-        speedCircle.addView(tv("km/h", 11f, cSub).apply { gravity = Gravity.CENTER })
-        box.addView(speedCircle, FrameLayout.LayoutParams(dp(92), dp(92), Gravity.BOTTOM or Gravity.START))
+        speedCircle.addView(speedUnitTv)
+        box.addView(speedCircle, FrameLayout.LayoutParams(dp(86), dp(86), Gravity.BOTTOM or Gravity.START))
 
-        limitBadge = tv("60", 15f, "#111111", true).apply {
+        limitBadge = tv("60", 15f, "#1C1C1E", true).apply {
             gravity = Gravity.CENTER
-            background = oval("#FFFFFF", "#E5383B", 4)
+            fontFeatureSettings = "tnum"
+            background = AppleMapTheme.oval(Color.WHITE, Color.parseColor("#FF3B30"), dp(4))
             elevation = dp(10).toFloat()
             visibility = View.GONE
         }
-        box.addView(limitBadge, FrameLayout.LayoutParams(dp(42), dp(42), Gravity.TOP or Gravity.END))
-        wrapper.addView(box, lp(dp(104), dp(104)))
+        box.addView(limitBadge, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP or Gravity.END))
+        wrapper.addView(box, lp(dp(98), dp(98)))
 
-        compassTv = tv("🧭 北 0°", 11.5f, "#E0F2FE", true).apply {
+        compassTv = tv("北 0°", 11.5f, cSub, true).apply {
             gravity = Gravity.CENTER
-            background = glassGradient(intArrayOf(color("#EA0B132B"), color("#E61E293B")), 12, "#334155", 1)
+            fontFeatureSettings = "tnum"
+            background = AppleMapTheme.roundedRect(pal.glassSurface, dp(12).toFloat(), pal.glassBorder, 1)
             setPadding(dp(10), dp(3), dp(10), dp(3))
+            elevation = dp(4).toFloat()
         }
         wrapper.addView(compassTv, lp(WRAP, WRAP).apply { topMargin = dp(4) })
         return wrapper
     }
 
     private fun buildBottomSheet(): View {
-        val sheet = LinearLayout(this).apply {
+        bottomSheetView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
-                setColor(color(cBg))
-                val r = dp(22).toFloat()
+                setColor(pal.sheetBg)
+                val r = dp(24).toFloat()
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-                setStroke(dp(1), color("#1E293B"))
+                setStroke(1, pal.glassBorder)
             }
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            elevation = dp(12).toFloat()
+            setPadding(dp(16), dp(8), dp(16), dp(10))
+            elevation = dp(14).toFloat()
             isClickable = true // 抽屜本身吃掉觸控，避免誤觸地圖
         }
 
-        val handle = View(this).apply { background = rounded("#475569", 3) }
+        bottomHandle = View(this).apply { background = AppleMapTheme.roundedRect(pal.separator, dp(3).toFloat()) }
         val handleWrap = FrameLayout(this).apply {
             setPadding(0, dp(4), 0, dp(10))
             setOnClickListener { if (panel != Panel.NONE) openPanel(Panel.NONE) else openPanel(Panel.NEARBY) }
         }
-        handleWrap.addView(handle, FrameLayout.LayoutParams(dp(40), dp(5), Gravity.CENTER_HORIZONTAL))
-        sheet.addView(handleWrap, lp(MATCH, WRAP))
+        handleWrap.addView(bottomHandle, FrameLayout.LayoutParams(dp(36), dp(5), Gravity.CENTER_HORIZONTAL))
+        bottomSheetView.addView(handleWrap, lp(MATCH, WRAP))
 
         panelScroll = ScrollView(this).apply { visibility = View.GONE; isVerticalScrollBarEnabled = false }
         panelHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(10)) }
         panelScroll.addView(panelHost)
         val panelH = (resources.displayMetrics.heightPixels * 0.46f).toInt()
-        sheet.addView(panelScroll, lp(MATCH, panelH))
+        bottomSheetView.addView(panelScroll, lp(MATCH, panelH))
 
-        startDrivingBtn = tv("▶  開始行車", 16f, "#FFFFFF", true).apply {
+        startDrivingBtn = tv("開始行車", 16f, "#FFFFFF", true).apply {
             gravity = Gravity.CENTER
-            background = rounded(cBlue, 14)
+            background = AppleMapTheme.roundedRect(pal.blue, dp(14).toFloat())
             setOnClickListener { startDriving() }
         }
-        sheet.addView(startDrivingBtn, lp(MATCH, dp(54)).apply { topMargin = dp(10) })
-        simulationButton = tv("模擬試駕", 14f, cText, true).apply {
+        bottomSheetView.addView(startDrivingBtn, lp(MATCH, dp(52)).apply { topMargin = dp(8) })
+        simulationButton = tv("模擬試駕", 14f, cBlue, true).apply {
             gravity = Gravity.CENTER
             setOnClickListener { showSimulationPickerDialog() }
         }
-        sheet.addView(simulationButton, lp(MATCH, dp(48)))
+        bottomSheetView.addView(simulationButton, lp(MATCH, dp(44)))
 
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(10), 0, dp(2))
+            setPadding(0, dp(8), 0, dp(2))
         }
         val defs = listOf(
-            Triple(Panel.NEARBY, android.R.drawable.ic_menu_mylocation, "附近"),
-            Triple(Panel.REPORT, android.R.drawable.ic_input_add, "回報"),
-            Triple(Panel.TRACE, android.R.drawable.ic_menu_recent_history, "軌跡"),
-            Triple(Panel.SETTINGS, android.R.drawable.ic_menu_preferences, "設定")
+            Triple(Panel.NEARBY, tw.roadguard.aegis.R.drawable.ic_apple_list, "附近"),
+            Triple(Panel.REPORT, tw.roadguard.aegis.R.drawable.ic_apple_flag, "回報"),
+            Triple(Panel.TRACE, tw.roadguard.aegis.R.drawable.ic_apple_route, "軌跡"),
+            Triple(Panel.SETTINGS, tw.roadguard.aegis.R.drawable.ic_apple_settings, "設定")
         )
         navItems = defs.map { (p, icon, label) ->
             val item = LinearLayout(this).apply {
@@ -696,16 +732,16 @@ class MainActivity : AppCompatActivity() {
             }
             item.addView(ImageView(this).apply {
                 setImageResource(icon)
-                setColorFilter(color(cSub))
+                setColorFilter(pal.textSecondary)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, lp(dp(22), dp(22)))
-            item.addView(tv(label, 12f, cSub, true).apply { gravity = Gravity.CENTER })
+            }, lp(dp(20), dp(20)))
+            item.addView(tv(label, 11.5f, cSub, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) })
             nav.addView(item, lp(0, WRAP, 1f))
             p to item
         }
         parkedNavigation = nav
-        sheet.addView(nav, lp(MATCH, WRAP))
-        return sheet
+        bottomSheetView.addView(nav, lp(MATCH, WRAP))
+        return bottomSheetView
     }
 
     // =====================================================================
@@ -731,31 +767,43 @@ class MainActivity : AppCompatActivity() {
 
         for ((np, item) in navItems) {
             val on = np == target
-            item.background = if (on) rounded("#1E3A8A", 12) else null
-            ((item.getChildAt(1)) as TextView).setTextColor(color(if (on) "#BFDBFE" else cSub))
+            val tint = if (on) pal.blue else pal.textSecondary
+            item.background = if (on) AppleMapTheme.roundedRect(
+                if (pal.isDark) Color.parseColor("#260A84FF") else Color.parseColor("#1A007AFF"),
+                dp(12).toFloat()
+            ) else null
+            (item.getChildAt(0) as ImageView).setColorFilter(tint)
+            (item.getChildAt(1) as TextView).setTextColor(tint)
         }
         if (target == Panel.NEARBY) svc?.latestSnapshot?.let { renderNearbyList(it) }
     }
 
     private fun sectionTitle(text: String, sub: String? = null): View {
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(4), 0, dp(10)) }
-        col.addView(tv(text, 17f, cText, true))
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(4), dp(4), dp(10)) }
+        col.addView(tv(text, 18f, cText, true))
         if (sub != null) col.addView(tv(sub, 12f, cSub).apply { setPadding(0, dp(2), 0, 0) })
         return col
     }
 
     private fun chipRow(labels: List<String>, selected: Int, onPick: (Int) -> Unit): View {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(10)) }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = AppleMapTheme.roundedRect(pal.fieldBg, dp(10).toFloat())
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
         labels.forEachIndexed { i, label ->
             val on = i == selected
-            row.addView(tv(label, 13f, if (on) "#FFFFFF" else cSub, true).apply {
+            row.addView(tv(label, 13f, if (on) cText else cSub, on).apply {
                 gravity = Gravity.CENTER
-                background = if (on) rounded(cBlue, 10) else rounded(cField, 10)
-                setPadding(dp(10), dp(8), dp(10), dp(8))
+                background = if (on) AppleMapTheme.roundedRect(pal.groupBg, dp(8).toFloat()) else null
+                if (on) elevation = dp(2).toFloat()
+                setPadding(dp(8), dp(7), dp(8), dp(7))
                 setOnClickListener { onPick(i) }
-            }, lp(0, WRAP, 1f).apply { if (i > 0) leftMargin = dp(6) })
+            }, lp(0, WRAP, 1f))
         }
-        return row
+        val wrap = LinearLayout(this).apply { setPadding(0, 0, 0, dp(10)) }
+        wrap.addView(row, lp(MATCH, WRAP))
+        return wrap
     }
 
     /** 統一的清單列：左側圖示方塊、中間標題說明、右側距離 */
@@ -806,10 +854,9 @@ class MainActivity : AppCompatActivity() {
         val c = sc.camera
         val isHotspot = c.type == CameraType.HOTSPOT
         val fill = if (isHotspot) "HOTSPOT" else "CAM"
-        val prefix = if (isHotspot) "🚨 " else ""
         return listRow(
-            "${c.speedLimit}", fill, if (isHotspot) "#C2410C" else "#111111",
-            "$prefix${c.type.label}・速限 ${c.speedLimit}",
+            "${c.speedLimit}", fill, if (isHotspot) "#FF9500" else "#1C1C1E",
+            "${c.type.label}・速限 ${c.speedLimit}",
             "${c.city}${c.region} ${c.address}",
             fmtDist(sc.distanceMeters)
         ) {
@@ -1055,8 +1102,8 @@ class MainActivity : AppCompatActivity() {
     // ---- 設定 ----
     private fun settingsGroup(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = rounded(cCard, 14)
-        setPadding(dp(14), dp(6), dp(14), dp(6))
+        background = AppleMapTheme.roundedRect(pal.groupBg, dp(14).toFloat(), pal.glassBorder, 1)
+        setPadding(dp(14), dp(4), dp(14), dp(4))
     }
 
     private fun switchRow(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit): View {
@@ -1069,8 +1116,13 @@ class MainActivity : AppCompatActivity() {
         col.addView(tv(title, 14.5f, cText, true))
         col.addView(tv(sub, 12f, cSub))
         row.addView(col, lp(0, WRAP, 1f))
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf(-android.R.attr.state_checked))
+        val trackColors = android.content.res.ColorStateList(states, intArrayOf(pal.green, pal.fieldBg))
+        val thumbColors = android.content.res.ColorStateList(states, intArrayOf(Color.WHITE, Color.WHITE))
         row.addView(Switch(this).apply {
             isChecked = checked
+            trackTintList = trackColors
+            thumbTintList = thumbColors
             setOnCheckedChangeListener { _, c -> onChange(c) }
         })
         return row
@@ -1088,14 +1140,14 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(12), 0, dp(12))
         }
-        val t = tv(title, 14.5f, "#93C5FD", true)
+        val t = tv(title, 14.5f, cBlue, true)
         row.addView(t)
         row.addView(tv(sub, 12f, cSub))
         row.setOnClickListener { onClick(t) }
         return row
     }
 
-    private fun divider() = View(this).apply { setBackgroundColor(color("#1F2937")) }
+    private fun divider() = View(this).apply { setBackgroundColor(pal.separator) }
 
     private fun buildSettingsPanel() {
         val s = svc
@@ -1371,19 +1423,22 @@ class MainActivity : AppCompatActivity() {
         if (activeDriving && panel != Panel.NONE) openPanel(Panel.NONE)
         if (s.isOverspeed && activeDriving) {
             speedTv.setTextColor(Color.WHITE)
-            speedCircleBg.colors = intArrayOf(color("#F09F1239"), color("#EBE11D48"))
-            speedCircleBg.setStroke(dp(3), color("#FDA4AF"))
+            speedUnitTv.setTextColor(Color.parseColor("#E6FFFFFF"))
+            speedCircleBg.setColor(pal.overspeedCardBg)
+            speedCircleBg.setStroke(dp(2), Color.parseColor("#80FFFFFF"))
         } else if (s.inIntervalZone) {
-            speedTv.setTextColor(color(cText))
-            speedCircleBg.colors = intArrayOf(color("#F50B132B"), color("#EB3B0764"))
-            speedCircleBg.setStroke(dp(3), color("#A855F7"))
+            speedTv.setTextColor(pal.textPrimary)
+            speedUnitTv.setTextColor(pal.textSecondary)
+            speedCircleBg.setColor(pal.glassSurface)
+            speedCircleBg.setStroke(dp(3), pal.purple)
         } else {
-            speedTv.setTextColor(color(cText))
-            speedCircleBg.colors = intArrayOf(color("#F50B132B"), color("#EB1E293B"))
-            speedCircleBg.setStroke(dp(3), color(if (activeDriving) "#38BDF8" else cLine))
+            speedTv.setTextColor(pal.textPrimary)
+            speedUnitTv.setTextColor(pal.textSecondary)
+            speedCircleBg.setColor(pal.glassSurface)
+            speedCircleBg.setStroke(if (activeDriving) dp(2) else 1, if (activeDriving) pal.blue else pal.glassBorder)
         }
         val activeLimit = s.alertCameras.firstOrNull()?.speedLimit ?: s.nearestCamera?.camera?.speedLimit
-            ?: if (s.inIntervalZone && s.intervalSpeedLimit > 0) s.intervalSpeedLimit else null
+            ?: if (s.inIntervalZone && s.intervalSpeedLimit > 0) s.intervalSpeedLimit else s.osmRoadSpeedLimitKmh
         limitBadge.visibility = if (activeLimit != null) View.VISIBLE else View.GONE
         activeLimit?.let { limitBadge.text = "$it" }
 
@@ -1391,18 +1446,21 @@ class MainActivity : AppCompatActivity() {
 
         if (s.isSimulating) {
             startDrivingBtn.text = "結束試駕"
-            startDrivingBtn.background = rounded(cField, 14, cLine, 1)
+            startDrivingBtn.setTextColor(pal.textPrimary)
+            startDrivingBtn.background = AppleMapTheme.roundedRect(pal.fieldBg, dp(14).toFloat(), pal.glassBorder, 1)
             startDrivingBtn.setOnClickListener {
                 svc?.stopDemoSimulation()
                 svc?.stopDrivingMode()
             }
         } else if (s.isDrivingActive) {
-            startDrivingBtn.text = "⏸️  結束行車"
-            startDrivingBtn.background = rounded(cField, 14, cLine, 1)
+            startDrivingBtn.text = "結束行車"
+            startDrivingBtn.setTextColor(pal.textPrimary)
+            startDrivingBtn.background = AppleMapTheme.roundedRect(pal.fieldBg, dp(14).toFloat(), pal.glassBorder, 1)
             startDrivingBtn.setOnClickListener { startDriving() }
         } else {
-            startDrivingBtn.text = "▶  開始行車"
-            startDrivingBtn.background = rounded(cBlue, 14)
+            startDrivingBtn.text = "開始行車"
+            startDrivingBtn.setTextColor(Color.WHITE)
+            startDrivingBtn.background = AppleMapTheme.roundedRect(pal.blue, dp(14).toFloat())
             startDrivingBtn.setOnClickListener { startDriving() }
         }
 
@@ -1440,25 +1498,32 @@ class MainActivity : AppCompatActivity() {
             idleChip.visibility = View.GONE
             alertCard.visibility = View.VISIBLE
             alertDrBadge.visibility = View.GONE
-            alertCardBg.setStroke(dp(2), color("#38BDF8"))
-            alertIcon.text = "🚇"
-            alertIcon.setTextColor(Color.WHITE)
-            alertIcon.background = rounded("#0284C7", 14)
+            alertCardBg.setColor(pal.glassSurface)
+            alertCardBg.setStroke(dp(1), pal.blue)
+            alertIcon.visibility = View.GONE
+            alertIconVector.visibility = View.VISIBLE
+            alertIconVector.setImageResource(tw.roadguard.aegis.R.drawable.ic_apple_tunnel)
+            alertIconVector.setColorFilter(Color.WHITE)
+            alertIconVector.background = AppleMapTheme.roundedRect(pal.blue, dp(14).toFloat())
             alertDist.text = fmtDist(tunnel.distanceToEntranceMeters)
+            alertDist.setTextColor(pal.textPrimary)
             alertType.text = if (tunnel.hasLaneRecommendation) "即將進雪隧 · 建議走${tunnel.recommendedLaneName}" else "雪隧 · ${tunnel.unavailableMessage}"
-            alertType.setTextColor(color("#38BDF8"))
+            alertType.setTextColor(pal.blue)
             val innerSpd = tunnel.innerSpeedKmh?.let { "${it}km/h" } ?: "--"
             val outerSpd = tunnel.outerSpeedKmh?.let { "${it}km/h" } ?: "--"
             alertTitle.text = "雪山隧道${tunnel.directionLabel}：${tunnel.reason}"
+            alertTitle.setTextColor(pal.textPrimary)
             val travel = tunnel.tunnelTravelMin?.let { " ｜ 預估 %.1f 分鐘".format(it) }.orEmpty()
             alertDesc.text = "內側 $innerSpd ｜ 外側 $outerSpd$travel。雙白線全程禁止變換車道。"
+            alertDesc.setTextColor(pal.textSecondary)
             if (!tunnel.alertEvent.isNullOrBlank()) {
                 alertSecondary.visibility = View.VISIBLE
-                alertSecondary.text = "⚠️ 隧道路況通報：${tunnel.alertEvent}"
+                alertSecondary.text = "隧道路況通報：${tunnel.alertEvent}"
+                alertSecondary.setTextColor(pal.amber)
             } else {
                 alertSecondary.visibility = View.GONE
             }
-            setAlertProgress(((2500.0 - tunnel.distanceToEntranceMeters) / 2180.0).toFloat(), "#38BDF8")
+            setAlertProgress(((2500.0 - tunnel.distanceToEntranceMeters) / 2180.0).toFloat(), cBlue)
             alertCard.setOnClickListener {
                 tunnelCardDir = tunnel.direction
                 openPanel(Panel.NEARBY)
@@ -1482,22 +1547,28 @@ class MainActivity : AppCompatActivity() {
             if (s.inIntervalZone) {
                 idleChip.visibility = View.GONE
                 alertCard.visibility = View.VISIBLE
-                val zoneColor = if (s.isOverspeed) cRed else "#A855F7"
-                alertCardBg.setStroke(dp(2), color(zoneColor))
-                alertIcon.text = "⏱️"
-                alertIcon.setTextColor(Color.WHITE)
-                alertIcon.background = rounded("#6D28D9", 14)
+                val zoneColor = if (s.isOverspeed) cRed else cPurple
+                alertCardBg.setColor(if (s.isOverspeed) pal.overspeedCardBg else pal.glassSurface)
+                alertCardBg.setStroke(dp(1), color(zoneColor))
+                alertIcon.visibility = View.GONE
+                alertIconVector.visibility = View.VISIBLE
+                alertIconVector.setImageResource(tw.roadguard.aegis.R.drawable.ic_apple_interval)
+                alertIconVector.setColorFilter(Color.WHITE)
+                alertIconVector.background = AppleMapTheme.roundedRect(pal.purple, dp(14).toFloat())
                 alertDist.text = "${s.intervalRemainingSec} 秒"
+                alertDist.setTextColor(if (s.isOverspeed) Color.WHITE else pal.textPrimary)
                 alertType.text = if (s.isDeadReckoning) "隧道推估安全倒數" else "區間測速監控中"
-                alertType.setTextColor(color(zoneColor))
+                alertType.setTextColor(if (s.isOverspeed) Color.WHITE else color(zoneColor))
                 alertDrBadge.visibility = if (s.isDeadReckoning) View.VISIBLE else View.GONE
                 val limitSuffix = if (s.intervalSpeedLimit > 0) "（速限 ${s.intervalSpeedLimit}）" else ""
                 alertTitle.text = "區間平均 ${s.intervalAvgSpeedKmh} km/h$limitSuffix"
+                alertTitle.setTextColor(if (s.isOverspeed) Color.WHITE else pal.textPrimary)
                 alertDesc.text = if (s.isDeadReckoning) {
-                    "隧道 GPS 盲區中，依最後車速持續慣性推估里程"
+                    "隧道 GPS 盲區中，依最後車速持續推估里程"
                 } else {
                     "請維持穩定車速通過區間終點"
                 }
+                alertDesc.setTextColor(if (s.isOverspeed) Color.parseColor("#E6FFFFFF") else pal.textSecondary)
                 alertSecondary.visibility = View.GONE
                 setAlertProgress(s.intervalProgressFraction, zoneColor)
                 return
@@ -1522,19 +1593,26 @@ class MainActivity : AppCompatActivity() {
             val e = ev.event
             val c = sevColor(e.severity)
             alertDrBadge.visibility = View.GONE
-            alertCardBg.setStroke(dp(2), color(c))
-            alertIcon.text = sevGlyph(e.severity)
-            alertIcon.setTextColor(Color.WHITE)
-            alertIcon.background = rounded(c, 14)
+            alertCardBg.setColor(pal.glassSurface)
+            alertCardBg.setStroke(dp(1), color(c))
+            alertIcon.visibility = View.GONE
+            alertIconVector.visibility = View.VISIBLE
+            alertIconVector.setImageResource(sevIconRes(e.severity))
+            alertIconVector.setColorFilter(Color.WHITE)
+            alertIconVector.background = AppleMapTheme.roundedRect(color(c), dp(14).toFloat())
             alertDist.text = fmtDist(ev.distanceMeters)
+            alertDist.setTextColor(pal.textPrimary)
             alertType.text = sevLabel(e.severity)
             alertType.setTextColor(color(c))
             alertTitle.text = "${e.roadName} ${e.direction}".trim()
+            alertTitle.setTextColor(pal.textPrimary)
             alertDesc.text = e.rawComment
+            alertDesc.setTextColor(pal.textSecondary)
             alertCard.setOnClickListener { showEventDialog(e) }
             if (cam != null) {
                 alertSecondary.visibility = View.VISIBLE
                 alertSecondary.text = "接著：${fmtDist(cam.distanceMeters)} ${cam.camera.type.label}・速限 ${cam.camera.speedLimit}"
+                alertSecondary.setTextColor(pal.textSecondary)
             } else alertSecondary.visibility = View.GONE
             if (ev.distanceMeters <= 1500.0) {
                 setAlertProgress(((1500.0 - ev.distanceMeters) / 1500.0).toFloat(), c)
@@ -1550,45 +1628,50 @@ class MainActivity : AppCompatActivity() {
             val isHotspot = c.type == CameraType.HOTSPOT
             val hot = when {
                 s.isOverspeed -> cRed
-                isHotspot -> "#EA580C"
-                else -> "#60A5FA"
+                isHotspot -> cAmber
+                else -> cBlue
             }
             alertDrBadge.visibility = if (s.isDeadReckoning) View.VISIBLE else View.GONE
-            alertCardBg.setStroke(dp(2), color(hot))
+            alertCardBg.setColor(if (s.isOverspeed) pal.overspeedCardBg else pal.glassSurface)
+            alertCardBg.setStroke(dp(1), if (s.isOverspeed) Color.parseColor("#80FFFFFF") else color(hot))
+            alertIconVector.visibility = View.GONE
+            alertIcon.visibility = View.VISIBLE
             alertIcon.text = "$primaryLimit"
-            alertIcon.setTextColor(if (isHotspot) color("#C2410C") else color("#111111"))
-            val iconBorder = if (isHotspot) "#EA580C" else "#E5383B"
+            alertIcon.setTextColor(if (isHotspot) Color.parseColor("#9A3412") else Color.parseColor("#1C1C1E"))
+            val iconBorder = if (isHotspot) cAmber else cRed
             val iconBg = if (isHotspot) "#FFF7ED" else "#FFFFFF"
-            alertIcon.background = oval(iconBg, iconBorder, 5)
+            alertIcon.background = AppleMapTheme.oval(color(iconBg), color(iconBorder), dp(4))
             alertDist.text = fmtDist(cam.distanceMeters)
-            alertType.text = if (s.isOverspeed) "超速！請減速" else primaryLabel
-            alertType.setTextColor(color(hot))
+            alertDist.setTextColor(if (s.isOverspeed) Color.WHITE else pal.textPrimary)
+            alertType.text = if (s.isOverspeed) "超速・請減速" else primaryLabel
+            alertType.setTextColor(if (s.isOverspeed) Color.WHITE else color(hot))
             alertTitle.text = if (s.inIntervalZone) "區間平均 ${s.intervalAvgSpeedKmh} km/h" else "速限 $primaryLimit 公里"
+            alertTitle.setTextColor(if (s.isOverspeed) Color.WHITE else pal.textPrimary)
             alertDesc.text = "${c.city}${c.region} ${c.address}"
+            alertDesc.setTextColor(if (s.isOverspeed) Color.parseColor("#E6FFFFFF") else pal.textSecondary)
             alertCard.setOnClickListener {
                 if (mapReady) webView.evaluateJavascript("window.focusPoint(${c.lat},${c.lng});", null)
             }
             if (secondGroup != null) {
-                val secIcon = when (secondGroup.primaryCamera.type) {
-                    CameraType.HOTSPOT -> "🚔"
-                    CameraType.INTERVAL -> "⏱️"
-                    else -> "📸"
-                }
                 val secDist = secondGroup.distanceMeters.roundToInt().coerceAtLeast(0)
                 alertSecondary.visibility = View.VISIBLE
-                alertSecondary.text = "接著 ▸ $secIcon ${secondGroup.typeLabel} ${secDist}m・限 ${secondGroup.speedLimit}"
-                alertSecondary.setTextColor(color(if (secondGroup.speedLimit < primaryLimit) "#FBBF24" else "#CBD5E1"))
+                alertSecondary.text = "接著 · ${secondGroup.typeLabel} ${secDist}m · 限 ${secondGroup.speedLimit}"
+                alertSecondary.setTextColor(
+                    if (s.isOverspeed) Color.WHITE
+                    else if (secondGroup.speedLimit < primaryLimit) pal.amber
+                    else pal.textSecondary
+                )
             } else if (ev != null) {
                 alertSecondary.visibility = View.VISIBLE
-                alertSecondary.text = "接著：${fmtDist(ev.distanceMeters)} ${sevLabel(ev.event.severity)}・${ev.event.roadName}"
-                alertSecondary.setTextColor(color(cSub))
+                alertSecondary.text = "接著 · ${fmtDist(ev.distanceMeters)} ${sevLabel(ev.event.severity)} · ${ev.event.roadName}"
+                alertSecondary.setTextColor(if (s.isOverspeed) Color.WHITE else pal.textSecondary)
             } else alertSecondary.visibility = View.GONE
             if (s.inIntervalZone) {
-                setAlertProgress(s.intervalProgressFraction, if (s.isOverspeed) cRed else "#A855F7")
+                setAlertProgress(s.intervalProgressFraction, if (s.isOverspeed) "#FFFFFF" else cPurple)
             } else {
                 val farDist = CameraAlertPolicy.thresholds(c, s.speedKmh.coerceAtLeast(60)).farMeters.coerceAtLeast(300.0)
                 val camProgress = (1.0 - (cam.distanceMeters / farDist)).toFloat()
-                setAlertProgress(camProgress, if (s.isOverspeed) cRed else if (isHotspot) "#EA580C" else "#00F5D4")
+                setAlertProgress(camProgress, if (s.isOverspeed) "#FFFFFF" else if (isHotspot) cAmber else cBlue)
             }
         }
     }
@@ -1654,7 +1737,33 @@ class MainActivity : AppCompatActivity() {
     private fun applyMapMode() {
         val night = isNightNow()
         if (mapReady) webView.evaluateJavascript("window.setNight($night);", null)
-        fabNight.text = when (mapModePref) { 1 -> "白天"; 2 -> "夜間"; else -> "日夜" }
+        val p = pal
+        root.setBackgroundColor(p.sheetBg)
+        idleChip.background = AppleMapTheme.roundedRect(p.glassSurface, dp(18).toFloat(), p.glassBorder, 1)
+        idleChip.setTextColor(p.textPrimary)
+        compassTv.background = AppleMapTheme.roundedRect(p.glassSurface, dp(12).toFloat(), p.glassBorder, 1)
+        compassTv.setTextColor(p.textSecondary)
+        fabCapsule.background = AppleMapTheme.roundedRect(p.glassSurface, dp(16).toFloat(), p.glassBorder, 1)
+        fabNight.setImageResource(
+            if (night) tw.roadguard.aegis.R.drawable.ic_apple_moon else tw.roadguard.aegis.R.drawable.ic_apple_sun
+        )
+        fabNight.setColorFilter(if (mapModePref == 0) p.blue else p.textPrimary)
+        fabNight.contentDescription = when (mapModePref) { 1 -> "地圖：白天"; 2 -> "地圖：夜間"; else -> "地圖：依時間自動" }
+        bottomSheetView.background = GradientDrawable().apply {
+            setColor(p.sheetBg)
+            val r = dp(24).toFloat()
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            setStroke(1, p.glassBorder)
+        }
+        bottomHandle.background = AppleMapTheme.roundedRect(p.separator, dp(3).toFloat())
+        styleVoiceFab()
+        styleRecenterFab()
+        svc?.latestSnapshot?.let { render(it) }
+        if (panel != Panel.NONE) {
+            val current = panel
+            panel = Panel.NONE
+            openPanel(current)
+        }
     }
 
     private fun cycleMapMode() {
@@ -1672,14 +1781,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun styleVoiceFab() {
         val on = svc?.voiceEngine?.isVoiceEnabled ?: true
-        fabVoice.text = if (on) "語音" else "靜音"
+        fabVoice.setImageResource(
+            if (on) tw.roadguard.aegis.R.drawable.ic_apple_speaker_on else tw.roadguard.aegis.R.drawable.ic_apple_speaker_off
+        )
+        fabVoice.setColorFilter(if (on) pal.textPrimary else pal.red)
         fabVoice.contentDescription = if (on) "語音已開啟，點兩下靜音" else "語音已靜音，點兩下開啟"
-        fabVoice.background = if (on) oval("#F2111827", cLine, 1) else oval("#7F1D1D", "#FCA5A5", 1)
     }
 
     private fun styleRecenterFab() {
-        fabRecenter.setTextColor(color(if (following) cSub else "#FFFFFF"))
-        fabRecenter.background = if (following) oval("#F2111827", cLine, 1) else oval(cBlue, "#93C5FD", 1)
+        fabRecenter.setColorFilter(if (following) pal.blue else pal.textSecondary)
     }
 
     private fun startDriving() {

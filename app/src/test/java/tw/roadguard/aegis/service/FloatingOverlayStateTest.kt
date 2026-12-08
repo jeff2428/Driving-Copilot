@@ -78,7 +78,7 @@ class FloatingOverlayStateTest {
         assertEquals(OverlayMode.ALERT, config.mode)
         assertEquals("105", config.speedText)
         assertEquals("110", config.speedLimitText)
-        assertEquals("📸 固定測速", config.cameraTitleText)
+        assertEquals("固定測速", config.cameraTitleText)
         assertEquals("前方 850 公尺", config.cameraDistanceText)
         assertNull(config.roadAlertText)
     }
@@ -107,7 +107,7 @@ class FloatingOverlayStateTest {
         assertEquals(OverlayMode.ALERT, config.mode)
         assertEquals("85", config.speedText)
         assertEquals("90", config.speedLimitText)
-        assertEquals("⏱️ 區間均速 88 km/h", config.cameraTitleText)
+        assertEquals("區間均速 88 km/h", config.cameraTitleText)
         assertEquals("剩餘 45 秒", config.cameraDistanceText)
         assertNull(config.roadAlertText)
     }
@@ -130,7 +130,7 @@ class FloatingOverlayStateTest {
         assertNull(config.cameraTitleText)
         assertNull(config.cameraDistanceText)
         assertNotNull(config.roadAlertText)
-        assertTrue(config.roadAlertText!!.contains("🔴封閉 600m"))
+        assertTrue(config.roadAlertText!!.contains("封閉 600m"))
     }
 
     @Test
@@ -152,7 +152,7 @@ class FloatingOverlayStateTest {
         val config = OverlayStateEvaluator.evaluate(snap, null)
         assertEquals(OverlayMode.ALERT, config.mode)
         assertEquals("90", config.speedLimitText)
-        assertEquals("🚇 建議走外側車道 (75km/h)", config.cameraTitleText)
+        assertEquals("建議走外側車道 (75km/h)", config.cameraTitleText)
         assertTrue(config.roadAlertText!!.contains("距雪隧洞口 800m"))
     }
 
@@ -169,7 +169,7 @@ class FloatingOverlayStateTest {
         assertEquals(OverlayMode.ALERT, config.mode)
         assertTrue(config.isOverspeed)
         assertEquals("125", config.speedText)
-        assertEquals("⚠️ 請注意減速", config.cameraTitleText)
+        assertEquals("請注意減速", config.cameraTitleText)
     }
 
     @Test
@@ -258,9 +258,9 @@ class FloatingOverlayStateTest {
         val cam = testCamera(CameraType.HOTSPOT, 110)
         val snap = RadarSnapshot(speedKmh = 100, nearestCamera = ScoredCamera(cam, 700.0, 0.0), isOverspeed = false)
         val config = OverlayStateEvaluator.evaluate(snap, null)
-        assertEquals("🚔 警察駐點", config.cameraTitleText)
+        assertEquals("警察駐點", config.cameraTitleText)
         val over = OverlayStateEvaluator.evaluate(snap.copy(speedKmh = 125, isOverspeed = true), null)
-        assertEquals("🚔 警察駐點 · 已超速", over.cameraTitleText)
+        assertEquals("警察駐點 · 已超速", over.cameraTitleText)
     }
 
     @Test
@@ -288,14 +288,14 @@ class FloatingOverlayStateTest {
             isOverspeed = false
         )
         val dualSameCfg = OverlayStateEvaluator.evaluate(dualSameSnap, null)
-        assertEquals("接著 ▸ 🚔 警察駐點 700m・限 110", dualSameCfg.secondaryCameraText)
-        assertEquals("#CBD5E1", dualSameCfg.secondaryCameraColorHex)
+        assertEquals("接著 · 警察駐點 700m · 限 110", dualSameCfg.secondaryCameraText)
+        assertEquals("#8E8E93", dualSameCfg.secondaryCameraColorHex)
 
-        // 3. 兩支測速且第二支速限較低（90 < 110）：第二列以警示色 #FBBF24 顯示
+        // 3. 兩支測速且第二支速限較低（90 < 110）：第二列以警示色 #FF9500 顯示
         val groupBLowerLimit = groupBSameLimit.copy(speedLimit = 90)
         val dualLowerSnap = dualSameSnap.copy(alertCameras = listOf(groupA, groupBLowerLimit))
         val dualLowerCfg = OverlayStateEvaluator.evaluate(dualLowerSnap, null)
-        assertEquals("接著 ▸ 🚔 警察駐點 700m・限 90", dualLowerCfg.secondaryCameraText)
-        assertEquals("#FBBF24", dualLowerCfg.secondaryCameraColorHex)
+        assertEquals("接著 · 警察駐點 700m · 限 90", dualLowerCfg.secondaryCameraText)
+        assertEquals("#FF9500", dualLowerCfg.secondaryCameraColorHex)
     }
 }

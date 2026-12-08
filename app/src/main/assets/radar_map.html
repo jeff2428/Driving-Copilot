@@ -6,65 +6,55 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <style>/*LEAFLET_CSS*/</style>
 <style>
-  html, body, #map { margin:0; padding:0; width:100%; height:100%; background:#E9EEF3; overflow:hidden;
-    font-family: "Noto Sans TC", "PingFang TC", sans-serif; }
-  body.night, body.night #map { background:#0E1420; }
-  /* 夜間模式：把國土測繪中心白底圖反轉為深色，保留道路層次 */
-  body.night .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.82) contrast(0.92) saturate(0.55); }
-  .leaflet-control-attribution { font-size:9px !important; background:rgba(255,255,255,0.55) !important; }
+  html, body, #map { margin:0; padding:0; width:100%; height:100%; background:#F2F2F7; overflow:hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Noto Sans TC", "PingFang TC", sans-serif; }
+  body .leaflet-tile-pane { filter: saturate(0.75) brightness(1.03) contrast(0.95); }
+  body.night, body.night #map { background:#000000; }
+  /* 夜間模式：Apple Maps 深碳黑低干擾調色 */
+  body.night .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.78) contrast(0.96) saturate(0.45); }
+  .leaflet-control-attribution { font-size:9px !important; background:rgba(255,255,255,0.72) !important; backdrop-filter: blur(8px); }
   .leaflet-bottom.leaflet-right { bottom:var(--cockpit-bottom-inset, 0px); }
-  body.night .leaflet-control-attribution { background:rgba(14,20,32,0.6) !important; color:#94A3B8 !important; }
-  body.night .leaflet-control-attribution a { color:#94A3B8 !important; }
+  body.night .leaflet-control-attribution { background:rgba(28,28,30,0.78) !important; color:#AEAEB2 !important; }
+  body.night .leaflet-control-attribution a { color:#AEAEB2 !important; }
 
-  @keyframes radarPulse {
-    0%, 100% { box-shadow:0 0 0 4px rgba(229,56,59,.48); }
-    50% { box-shadow:0 0 0 9px rgba(229,56,59,.14); }
-  }
-  @keyframes hotspotPulse {
-    0%, 100% { box-shadow:0 0 0 4px rgba(234,88,12,.55); }
-    50% { box-shadow:0 0 0 9px rgba(234,88,12,.15); }
-  }
-  @keyframes eventPulse {
-    0%, 100% { box-shadow:0 0 0 4px rgba(245,158,11,.5); }
-    50% { box-shadow:0 0 0 8px rgba(245,158,11,.15); }
-  }
+  .cam { width:24px; height:24px; border-radius:50%; background:#FFFFFF; border:2.5px solid #FF3B30;
+    color:#1C1C1E; font:700 10px/19px -apple-system,sans-serif; text-align:center; box-sizing:border-box;
+    box-shadow:0 2px 6px rgba(0,0,0,.22); transition: transform .25s ease-out; font-variant-numeric: tabular-nums; }
+  .cam.interval { border-color:#AF52DE; }
+  .cam.hotspot { border-color:#FF9500; background:#FFF7ED; color:#9A3412; font-weight:800; }
+  .cam.hot { transform:scale(1.38); box-shadow:0 0 0 5px rgba(255,59,48,.28); z-index:1200 !important; }
+  .cam.hotspot.hot { transform:scale(1.38); box-shadow:0 0 0 5px rgba(255,149,0,.32); z-index:1200 !important; }
 
-  .cam { width:22px; height:22px; border-radius:50%; background:#fff; border:3px solid #E5383B;
-    color:#111; font:800 10px/16px sans-serif; text-align:center; box-sizing:border-box;
-    box-shadow:0 1px 4px rgba(0,0,0,.45); transition: transform .25s ease-out; }
-  .cam.interval { border-color:#7C3AED; }
-  .cam.hotspot { border-color:#EA580C; background:#FFF7ED; color:#9A3412; font-weight:900; }
-  .cam.hot { transform:scale(1.4); box-shadow:0 0 0 5px rgba(229,56,59,.45); animation:radarPulse 1.6s ease-in-out infinite; z-index:1200 !important; }
-  .cam.hotspot.hot { transform:scale(1.4); box-shadow:0 0 0 5px rgba(234,88,12,.5); animation:hotspotPulse 1.4s ease-in-out infinite; z-index:1200 !important; }
+  .ev { width:26px; height:26px; border-radius:8px; color:#FFFFFF; display:flex; align-items:center; justify-content:center;
+    box-shadow:0 2px 8px rgba(0,0,0,.28); border:2px solid #FFFFFF; box-sizing:border-box; transition: transform .25s ease-out; }
+  .ev svg { width:14px; height:14px; display:block; }
+  .ev.CLOSURE { background:#FF3B30; }
+  .ev.CONSTRUCTION { background:#FF9500; }
+  .ev.HAZARD { background:#AF52DE; }
+  .ev.CONGESTION { background:#8E8E93; }
+  .ev.hot { transform:scale(1.32); box-shadow:0 0 0 5px rgba(255,149,0,.32); z-index:1200 !important; }
 
-  .ev { width:24px; height:24px; border-radius:7px; color:#fff; font:700 13px/24px sans-serif; text-align:center;
-    box-shadow:0 1px 5px rgba(0,0,0,.5); border:2px solid #fff; box-sizing:border-box; transition: transform .25s ease-out; }
-  .ev.CLOSURE { background:#E11D48; }
-  .ev.CONSTRUCTION { background:#F59E0B; }
-  .ev.HAZARD { background:#7C3AED; }
-  .ev.CONGESTION { background:#64748B; }
-  .ev.hot { transform:scale(1.35); box-shadow:0 0 0 4px rgba(245,158,11,.45); animation:eventPulse 1.6s ease-in-out infinite; z-index:1200 !important; }
-
-  .me { width:38px; height:38px; position:relative; }
+  .me { width:40px; height:40px; position:relative; }
   .me svg {
-    width:38px; height:38px; display:block;
+    width:40px; height:40px; display:block;
     transform-origin: 50% 50% !important;
     transform-box: fill-box;
-    filter: drop-shadow(0 2px 4px rgba(0,0,0,.45));
+    filter: drop-shadow(0 2px 6px rgba(0,122,255,.35));
     transition: transform .25s ease-out;
   }
 
-  .leaflet-popup-content-wrapper { border-radius:14px; background:#F8FAFC; color:#0F172A; }
-  .leaflet-popup-tip { background:#F8FAFC; }
+  .leaflet-popup-content-wrapper { border-radius:16px; background:rgba(255,255,255,0.92); color:#1C1C1E;
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    box-shadow:0 8px 24px rgba(0,0,0,0.16); border:1px solid rgba(0,0,0,0.08); }
+  .leaflet-popup-tip { background:rgba(255,255,255,0.92); }
   .leaflet-popup-content { margin:12px 16px; font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
   body.night .leaflet-popup-content-wrapper {
-    background:#0F172A; color:#F8FAFC;
-    border:1px solid #475569;
+    background:rgba(28,28,30,0.92); color:#FFFFFF;
+    border:1px solid rgba(255,255,255,0.14);
     box-shadow:0 8px 24px rgba(0,0,0,0.55);
   }
-  body.night .leaflet-popup-tip { background:#0F172A; }
-  body.night .leaflet-popup-close-button { color:#94A3B8 !important; }
-  .cam.hot, .cam.hotspot.hot, .ev.hot { animation:none; }
+  body.night .leaflet-popup-tip { background:rgba(28,28,30,0.92); }
+  body.night .leaflet-popup-close-button { color:#AEAEB2 !important; }
   @media (prefers-reduced-motion: reduce) {
     .cam.hot, .ev.hot, .me svg { animation: none; transition: none; }
   }
@@ -120,10 +110,10 @@
   }
 
   function meIcon(bearing) {
-    return L.divIcon({ className:'', iconSize:[38,38], iconAnchor:[19,19],
+    return L.divIcon({ className:'', iconSize:[40,40], iconAnchor:[20,20],
       html:'<div class="me"><svg viewBox="0 0 40 40" style="transform:rotate(' + bearing + 'deg)">' +
-           '<circle cx="20" cy="20" r="17" fill="#1D4ED8" fill-opacity=".18"/>' +
-           '<path d="M20 5 L31 32 L20 26 L9 32 Z" fill="#2563EB" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/>' +
+           '<circle cx="20" cy="20" r="18" fill="#007AFF" fill-opacity=".18"/>' +
+           '<path d="M20 5 L30 31 L20 25.5 L10 31 Z" fill="#007AFF" stroke="#FFFFFF" stroke-width="2.5" stroke-linejoin="round"/>' +
            '</svg></div>' });
   }
 
@@ -182,17 +172,16 @@
     }
     pts.push(ll);
 
-    var fillColor = hasTarget ? '#EF4444' : '#0284C7';
-    var strokeColor = hasTarget ? '#DC2626' : '#38BDF8';
+    var fillColor = hasTarget ? '#FF3B30' : '#007AFF';
+    var strokeColor = hasTarget ? '#FF3B30' : '#007AFF';
 
     if (!radarBeam) {
       radarBeam = L.polygon(pts, {
         color: strokeColor,
-        weight: 1.2,
-        opacity: 0.45,
+        weight: 1.0,
+        opacity: 0.35,
         fillColor: fillColor,
         fillOpacity: 0.12,
-        dashArray: '3, 4',
         interactive: false
       }).addTo(map);
     } else {
@@ -271,21 +260,25 @@
         var isInterval = !!c.interval;
         var isHotspot = !!c.hotspot || c.type === '經常出沒點';
         var cls = 'cam' + (isInterval ? ' interval' : '') + (isHotspot ? ' hotspot' : '') + (c.hot ? ' hot' : '');
-        return L.divIcon({ className:'', iconSize:[22,22], iconAnchor:[11,11],
+        return L.divIcon({ className:'', iconSize:[24,24], iconAnchor:[12,12],
           html:'<div class="' + cls + '">' + Number(c.limit) + '</div>' });
       },
       function (c) {
-        var prefix = (c.hotspot || c.type === '經常出沒點') ? '🚨 ' : '';
-        return popup(prefix + c.type + '・速限 ' + c.limit, c.address, '方向：' + c.direct);
+        return popup(c.type + '・速限 ' + c.limit, c.address, '方向：' + c.direct);
       },
       function (c) { return c.id; });
 
-    var glyph = { CLOSURE:'⛔', CONSTRUCTION:'🚧', HAZARD:'⚠', CONGESTION:'≡' };
+    var evSvg = {
+      CLOSURE: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M6,11H18V13H6Z"/></svg>',
+      CONSTRUCTION: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12,4L3,20H21L12,4ZM13,17H11V15H13V17ZM13,13.5H11V9.5H13V13.5Z"/></svg>',
+      HAZARD: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M11,5H13V14H11V5ZM11,16H13V18H11V16Z"/></svg>',
+      CONGESTION: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M4,7H20V9H4V7ZM4,11H20V13H4V11ZM4,15H20V17H4V15Z"/></svg>'
+    };
     syncLayer(evMarkers, p.events || [],
       function (e) {
         e.z = e.hot ? 1300 : 300;
-        return L.divIcon({ className:'', iconSize:[24,24], iconAnchor:[12,12],
-          html:'<div class="' + clsEvent(e) + '">' + (glyph[e.severity] || '!') + '</div>' });
+        return L.divIcon({ className:'', iconSize:[26,26], iconAnchor:[13,13],
+          html:'<div class="' + clsEvent(e) + '">' + (evSvg[e.severity] || evSvg.HAZARD) + '</div>' });
       },
       function (e) { return popup(e.label + '｜' + e.road, e.comment, e.schedule); },
       function (e) { return e.id; });

@@ -41,44 +41,47 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
     private var flashAnimator: ValueAnimator? = null
     private val argbEvaluator = ArgbEvaluator()
 
-    val speedLimit = label("--", 28f, "#000000", true).apply {
+    val speedLimit = label("--", 26f, "#1C1C1E", true).apply {
         gravity = Gravity.CENTER
+        fontFeatureSettings = "tnum"
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(Color.WHITE)
-            setStroke(dp(5), Color.parseColor("#E63946"))
+            setStroke(dp(5), Color.parseColor("#FF3B30"))
         }
     }
-    val currentSpeed = label("—", 36f, "#F8FAFC", true).apply {
+    val currentSpeed = label("—", 36f, "#1C1C1E", true).apply {
         gravity = Gravity.CENTER
         fontFeatureSettings = "tnum"
     }
-    val cameraTitle = label("📸 測速雷達待命中", 14f, "#FFFFFF", true).apply {
+    val cameraTitle = label("測速雷達待命中", 14f, "#1C1C1E", true).apply {
         setSingleLine(true)
         ellipsize = android.text.TextUtils.TruncateAt.END
     }
-    val secondaryCameraLabel = label("", 12f, "#CBD5E1", true).apply {
+    val secondaryCameraLabel = label("", 12f, "#6C6C70", true).apply {
         setSingleLine(true)
         ellipsize = android.text.TextUtils.TruncateAt.END
         visibility = View.GONE
     }
-    val deadReckoningBadge = label("📡 隧道慣性推估", 11f, "#E0F2FE", true).apply {
+    val deadReckoningBadge = label("隧道慣性推估", 11f, "#FFFFFF", true).apply {
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(8).toFloat()
-            setColor(Color.parseColor("#0284C7"))
+            setColor(Color.parseColor("#007AFF"))
         }
         setPadding(dp(7), dp(2), dp(7), dp(2))
         visibility = View.GONE
     }
-    val cameraDistanceText = label("", 28f, "#FFFFFF", true)
-    val roadAlert = label("🚧 前方無施工封閉", 12f, "#FBBF24")
-    val toggleHint = label(" ▾ ", 13f, "#94A3B8", true).apply { gravity = Gravity.CENTER }
+    val cameraDistanceText = label("", 26f, "#1C1C1E", true).apply {
+        fontFeatureSettings = "tnum"
+    }
+    val roadAlert = label("前方無施工封閉", 12f, "#FF9500")
+    val toggleHint = label(" ▾ ", 13f, "#8E8E93", true).apply { gravity = Gravity.CENTER }
 
     private val progressFillBg = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = dp(3).toFloat()
-        setColor(Color.parseColor("#00F5D4"))
+        setColor(Color.parseColor("#007AFF"))
     }
     val progressFill = View(context).apply {
         background = progressFillBg
@@ -232,13 +235,22 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
         if (lastConfig == config) return
         val wasPoliceOverspeed = lastConfig?.let { it.isPoliceAlert && it.isOverspeed } == true
         lastConfig = config
-        roadAlert.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (config.cameraTitleText == null) 20f else 14f)
+        roadAlert.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (config.cameraTitleText == null) 18f else 13.5f)
         currentMode = config.mode
+        val pal = tw.roadguard.aegis.ui.AppleMapTheme.palette(
+            tw.roadguard.aegis.ui.AppleMapTheme.isSystemDark(context)
+        )
         currentSpeed.text = config.speedText
         if (config.isOverspeed) {
-            currentSpeed.setTextColor(Color.parseColor("#FF2E4C"))
+            currentSpeed.setTextColor(Color.WHITE)
+            speedUnitLabel.setTextColor(Color.parseColor("#E6FFFFFF"))
+            cameraTitle.setTextColor(Color.WHITE)
+            cameraDistanceText.setTextColor(Color.WHITE)
         } else {
-            currentSpeed.setTextColor(Color.parseColor("#F8FAFC"))
+            currentSpeed.setTextColor(pal.textPrimary)
+            speedUnitLabel.setTextColor(pal.textSecondary)
+            cameraTitle.setTextColor(pal.textPrimary)
+            cameraDistanceText.setTextColor(pal.textPrimary)
         }
 
         if (config.isPoliceAlert && config.isOverspeed && !wasPoliceOverspeed) {
@@ -246,7 +258,12 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
         }
 
         if (config.mode == OverlayMode.COMPACT_SPEED) {
-            speedLimit.visibility = View.GONE
+            if (config.speedLimitText != null) {
+                speedLimit.text = config.speedLimitText
+                speedLimit.visibility = View.VISIBLE
+            } else {
+                speedLimit.visibility = View.GONE
+            }
             infoColumn.visibility = View.GONE
             cameraTitle.visibility = View.GONE
             secondaryCameraLabel.visibility = View.GONE
@@ -306,11 +323,11 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
             if (config.progressFraction > 0f) {
                 progressTrack.visibility = View.VISIBLE
                 val fillHex = when {
-                    config.isOverspeed -> "#FF2E4C"
-                    config.isPoliceAlert -> "#EA580C"
-                    config.cameraTitleText?.contains("區間") == true -> "#A855F7"
-                    config.cameraTitleText?.contains("雪隧") == true -> "#38BDF8"
-                    else -> "#00F5D4"
+                    config.isOverspeed -> "#FFFFFF"
+                    config.isPoliceAlert -> "#FF9500"
+                    config.cameraTitleText?.contains("區間") == true -> "#AF52DE"
+                    config.cameraTitleText?.contains("雪隧") == true -> "#007AFF"
+                    else -> "#007AFF"
                 }
                 progressFillBg.setColor(Color.parseColor(fillHex))
                 val fillLp = progressFill.layoutParams as LayoutParams

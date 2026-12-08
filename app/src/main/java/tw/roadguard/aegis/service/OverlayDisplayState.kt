@@ -75,30 +75,22 @@ internal object OverlayStateEvaluator {
                 val primaryLimit = firstGroup?.speedLimit ?: cam.camera.speedLimit
                 speedLimitText = "$primaryLimit"
                 val isHotspot = cam.camera.type == CameraType.HOTSPOT
-                val icon = if (isHotspot) "🚔"
-                           else if (cam.camera.type == CameraType.INTERVAL) "⏱️"
-                           else "📸"
                 val label = firstGroup?.typeLabel ?: if (isHotspot) "警察駐點" else cam.camera.type.label
-                cameraTitleText = if (isOverspeed) "$icon $label · 已超速" else "$icon $label"
+                cameraTitleText = if (isOverspeed) "$label · 已超速" else label
                 cameraDistanceText = CameraAlertPolicy.distanceLabel(cam.distanceMeters)
                 val farDist = CameraAlertPolicy.thresholds(cam.camera, snap.speedKmh.coerceAtLeast(60)).farMeters.coerceAtLeast(300.0)
                 progressFraction = (1.0 - (cam.distanceMeters / farDist)).toFloat().coerceIn(0.05f, 1.0f)
 
                 if (secondGroup != null) {
-                    val secIcon = when (secondGroup.primaryCamera.type) {
-                        CameraType.HOTSPOT -> "🚔"
-                        CameraType.INTERVAL -> "⏱️"
-                        else -> "📸"
-                    }
                     val secDist = secondGroup.distanceMeters.roundToInt().coerceAtLeast(0)
-                    secondaryCameraText = "接著 ▸ $secIcon ${secondGroup.typeLabel} ${secDist}m・限 ${secondGroup.speedLimit}"
-                    secondaryCameraColorHex = if (secondGroup.speedLimit < primaryLimit) "#FBBF24" else "#CBD5E1"
+                    secondaryCameraText = "接著 · ${secondGroup.typeLabel} ${secDist}m · 限 ${secondGroup.speedLimit}"
+                    secondaryCameraColorHex = if (secondGroup.speedLimit < primaryLimit) "#FF9500" else "#8E8E93"
                 }
             }
             isZoneAlert -> {
                 speedLimitText = "${currentZoneStatus?.camera?.speedLimit ?: "--"}"
-                cameraTitleText = "⏱️ 區間均速 ${currentZoneStatus?.averageSpeedKmh} km/h"
-                cameraDistanceText = if (currentZoneStatus?.isAverageOverspeed == true) "⚠️ 均速超速！"
+                cameraTitleText = "區間均速 ${currentZoneStatus?.averageSpeedKmh} km/h"
+                cameraDistanceText = if (currentZoneStatus?.isAverageOverspeed == true) "均速超速"
                                      else "剩餘 ${currentZoneStatus?.remainingSeconds} 秒"
                 val zoneLen = currentZoneStatus?.zoneLengthMeters ?: 0.0
                 progressFraction = if (zoneLen > 0.0) {
@@ -111,11 +103,11 @@ internal object OverlayStateEvaluator {
                 speedLimitText = "90"
                 val chosenSpeed = if (tunnel?.recommendedLane == "inner") tunnel.innerSpeedKmh else tunnel?.outerSpeedKmh
                 val speedStr = if (chosenSpeed != null && chosenSpeed > 0) " (${chosenSpeed}km/h)" else ""
-                cameraTitleText = if (tunnel?.hasLaneRecommendation == true) "🚇 建議走${tunnel.recommendedLaneName}$speedStr" else "雪隧 · ${tunnel?.unavailableMessage ?: "暫無即時資料"}"
+                cameraTitleText = if (tunnel?.hasLaneRecommendation == true) "建議走${tunnel.recommendedLaneName}$speedStr" else "雪隧 · ${tunnel?.unavailableMessage ?: "暫無即時資料"}"
                 progressFraction = ((2500.0 - tunnel!!.distanceToEntranceMeters) / 2180.0).toFloat().coerceIn(0.05f, 1.0f)
             }
             isOverspeed -> {
-                cameraTitleText = "⚠️ 請注意減速"
+                cameraTitleText = "請注意減速"
                 progressFraction = if (isRoadEventAlert) {
                     ((1500.0 - ev!!.distanceMeters) / 1500.0).toFloat().coerceIn(0.05f, 1.0f)
                 } else {
@@ -127,8 +119,8 @@ internal object OverlayStateEvaluator {
         when {
             isTunnelAlert -> {
                 val distM = tunnel!!.distanceToEntranceMeters.roundToInt()
-                roadAlertText = "⚠️ 距雪隧洞口 ${distM}m · 全程禁換車道"
-                roadAlertColorHex = "#38BDF8"
+                roadAlertText = "距雪隧洞口 ${distM}m · 全程禁換車道"
+                roadAlertColorHex = "#007AFF"
             }
             isRoadEventAlert -> {
                 val distLabel = if (ev!!.distanceMeters >= 1000) {
@@ -137,13 +129,13 @@ internal object OverlayStateEvaluator {
                     "${ev.distanceMeters.roundToInt()}m"
                 }
                 val icon = when (ev.event.severity) {
-                    EventSeverity.CLOSURE -> "🔴封閉"
-                    EventSeverity.CONSTRUCTION -> "🟠施工"
+                    EventSeverity.CLOSURE -> "封閉"
+                    EventSeverity.CONSTRUCTION -> "施工"
                     EventSeverity.HAZARD -> "事故／障礙"
                     EventSeverity.CONGESTION -> "壅塞"
                 }
                 roadAlertText = "$icon $distLabel ${ev.event.roadName.take(10)}"
-                roadAlertColorHex = if (ev.event.severity == EventSeverity.CLOSURE) "#FF4D6D" else "#FBBF24"
+                roadAlertColorHex = if (ev.event.severity == EventSeverity.CLOSURE) "#FF3B30" else "#FF9500"
                 if (progressFraction == 0f) {
                     progressFraction = ((1500.0 - ev.distanceMeters) / 1500.0).toFloat().coerceIn(0.05f, 1.0f)
                 }

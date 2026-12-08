@@ -1233,15 +1233,18 @@ class RoadGuardService : Service(), LocationListener {
             gravity = Gravity.CENTER_HORIZONTAL
         }
 
+        val pal = tw.roadguard.aegis.ui.AppleMapTheme.palette(
+            tw.roadguard.aegis.ui.AppleMapTheme.isSystemDark(this)
+        )
         val mainPill = FloatingOverlayView(this).apply {
-            floatContainerBg = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#F20B132B"), Color.parseColor("#EB1E293B"))
-            ).apply {
+            floatContainerBg = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(22).toFloat()
-                setStroke(dp(2), Color.parseColor("#38BDF8"))
+                setColor(pal.glassSurface)
+                setStroke(1, pal.glassBorder)
             }
             background = floatContainerBg
+            elevation = dp(10).toFloat()
         }
 
         floatSpeedLimitTv = mainPill.speedLimit
@@ -1658,26 +1661,30 @@ class RoadGuardService : Service(), LocationListener {
                 }
             }
 
-            // 超速或遇到道路封閉時，懸浮視窗外框變紅警示
+            // 超速時整張懸浮膠囊轉為 Apple 警示紅；正常或事件則維持日夜毛玻璃＋細語意邊框
+            val pal = tw.roadguard.aegis.ui.AppleMapTheme.palette(
+                tw.roadguard.aegis.ui.AppleMapTheme.isSystemDark(this)
+            )
             val dp2 = TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, 2.5f, resources.displayMetrics
+                TypedValue.COMPLEX_UNIT_DIP, 1.5f, resources.displayMetrics
             ).toInt()
             val ev = snap.nearestRoadEvent
             if (config.isOverspeed) {
-                floatCurrentSpeedTv?.setTextColor(Color.parseColor("#FF2E4C"))
-                floatContainerBg?.setStroke(dp2, Color.parseColor("#FF2E4C"))
-            } else if (ev?.event?.severity == EventSeverity.CLOSURE && ev.distanceMeters <= 1500) {
-                floatCurrentSpeedTv?.setTextColor(Color.parseColor("#00F5D4"))
-                floatContainerBg?.setStroke(dp2, Color.parseColor("#FF9F1C"))
-            } else if (config.isPoliceAlert) {
-                floatCurrentSpeedTv?.setTextColor(Color.parseColor("#00F5D4"))
-                floatContainerBg?.setStroke(dp2, Color.parseColor("#EA580C"))
-            } else if (config.isDeadReckoning) {
-                floatCurrentSpeedTv?.setTextColor(Color.parseColor("#00F5D4"))
-                floatContainerBg?.setStroke(dp2, Color.parseColor("#0EA5E9"))
+                floatContainerBg?.setColor(pal.overspeedCardBg)
+                floatContainerBg?.setStroke(dp2, Color.parseColor("#80FFFFFF"))
+                floatCurrentSpeedTv?.setTextColor(Color.WHITE)
             } else {
-                floatCurrentSpeedTv?.setTextColor(Color.parseColor("#00F5D4"))
-                floatContainerBg?.setStroke(dp2, Color.parseColor("#38BDF8"))
+                floatContainerBg?.setColor(pal.glassSurface)
+                floatCurrentSpeedTv?.setTextColor(pal.textPrimary)
+                val strokeColor = when {
+                    ev?.event?.severity == EventSeverity.CLOSURE && ev.distanceMeters <= 1500 -> pal.red
+                    config.isPoliceAlert -> pal.amber
+                    config.isDeadReckoning -> pal.blue
+                    config.mode == OverlayMode.ALERT -> pal.blue
+                    else -> pal.glassBorder
+                }
+                val strokeWidth = if (config.mode == OverlayMode.ALERT) dp2 else 1
+                floatContainerBg?.setStroke(strokeWidth, strokeColor)
             }
         }
     }
