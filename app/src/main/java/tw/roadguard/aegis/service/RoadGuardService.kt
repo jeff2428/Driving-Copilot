@@ -27,11 +27,9 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import tw.roadguard.aegis.ads.AdRevenueManager
 import tw.roadguard.aegis.data.TaiwanOpenDataRepository
 import tw.roadguard.aegis.model.*
 import tw.roadguard.aegis.ui.MainActivity
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -40,6 +38,8 @@ import kotlin.math.sin
 class RoadGuardService : Service(), LocationListener {
 
     companion object {
+        const val ACTION_BT_AUTO_START = "tw.roadguard.aegis.ACTION_BT_AUTO_START"
+        const val ACTION_BT_DISCONNECTED = "tw.roadguard.aegis.ACTION_BT_DISCONNECTED"
         const val HSUEHSHAN_SOUTH_ENTRANCE_LAT = 24.9365
         const val HSUEHSHAN_SOUTH_ENTRANCE_LNG = 121.7142
         const val HSUEHSHAN_NORTH_ENTRANCE_LAT = 24.8512
@@ -55,7 +55,7 @@ class RoadGuardService : Service(), LocationListener {
         private set
     lateinit var voiceEngine: VoiceAlertEngine
         private set
-    lateinit var adManager: AdRevenueManager
+    lateinit var tripTraceRecorder: TripTraceRecorder
         private set
     val intervalTracker = IntervalSpeedTracker()
     private var currentZoneStatus: IntervalSpeedTracker.ZoneStatus? = null
@@ -197,15 +197,21 @@ class RoadGuardService : Service(), LocationListener {
     var alertRadiusMeters: Double = 2500.0
     var currentLat: Double = 24.1605
     var currentLng: Double = 120.6311
+    private var hasMeasuredSpeed = false
     var currentSpeedKmh: Int = 0
     var currentBearingDeg: Float = 0f
     private var hasValidBearing: Boolean = false
     private var lastAccurateFixTime: Long = 0L
+    private var lastLocationElapsedMs: Long? = null
+    private var locationTrackingStarted = false
 
-    // 追蹤上一支接近中的測速桿，用於判斷「通過測速桿」播放叮咚解除音並防止回頭誤報
-    private var approachingCameraId: String? = null
-    private var approachingCameraMinDist: Double = Double.MAX_VALUE
-    private val passedCameraCooldownMap = ConcurrentHashMap<String, Long>()
+    // 測速點鎖定追蹤（TASK-CURVE-03）：鎖定後維持到確認通過才叮咚，彎道上不再中斷、不再「轉回來又提醒」
+    private val lockTracker = CameraLockTracker()
+    private val overspeedDebouncer = OverspeedDebouncer(3_000L)
+    private val hsuehshanEngine = HsuehshanTunnelEngine()
+    private var wasInsideHsuehshan: Boolean = false
+    private var prevSpeedForBrakeKmh: Int = 0
+    private var lastTunnelRecommendedLane: String = "inner"
 
     // 追蹤雪山隧道進洞提醒是否已完成並進洞（進洞後不再顯示或播報車道建議）
     private var completedTunnelApproachDir: String? = null
@@ -257,7 +263,7 @@ class RoadGuardService : Service(), LocationListener {
 
     private val periodicSyncRunnable = object : Runnable {
         override fun run() {
-            if (adManager.isProMember && repository.autoDailyUpdateEnabled) {
+            if (repository.autoDailyUpdateEnabled) {
                 Thread {
                     repository.refreshLiveRoadEvents()
                     mainHandler.post { recomputeRadarState() }
@@ -283,33 +289,51 @@ class RoadGuardService : Service(), LocationListener {
                 floatingMainPill?.triggerVisualAlertFlash(isUrgent)
             }
         }
-        adManager = AdRevenueManager(this)
+        tripTraceRecorder = TripTraceRecorder(this)
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-
-        if (!startForegroundNotification()) return
 
         Thread {
             repository.initializeFromLocalAssets()
             mainHandler.post { recomputeRadarState() }
-            // 僅 Pro 免廣告會員自動於背景無感拉取雲端新圖資；免費版車主需點擊觀看激勵廣告解鎖更新
-            if (adManager.isProMember && repository.autoDailyUpdateEnabled) {
+            if (repository.autoDailyUpdateEnabled) {
                 repository.syncAllCloudData(forceCameras = false)
                 mainHandler.post { recomputeRadarState() }
             }
         }.start()
 
-        // 嘗試從本機快照復原區間測速狀態 (Process Death Recovery)
-        if (intervalTracker.restoreFromSnapshot(this)) {
-            mainHandler.post(intervalTick)
-            recomputeRadarState()
-        }
-        startGpsTracking()
         mainHandler.postDelayed(periodicSyncRunnable, 60_000L)
     }
 
+    private val btDisconnectStopRunnable = Runnable {
+        isDrivingActive = false
+        hideFloatingOverlay()
+        stopSelf()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        return if (startForegroundNotification()) START_STICKY else START_NOT_STICKY
+        if (intent?.action == ACTION_BT_DISCONNECTED) {
+            mainHandler.removeCallbacks(btDisconnectStopRunnable)
+            mainHandler.postDelayed(btDisconnectStopRunnable, BluetoothAutoStartReceiver.DISCONNECT_STOP_DELAY_MS)
+            return START_STICKY
+        }
+        mainHandler.removeCallbacks(btDisconnectStopRunnable)
+        if (!startForegroundNotification()) return START_NOT_STICKY
+        if (intent?.action == ACTION_BT_AUTO_START) {
+            isDrivingActive = true
+            if (Settings.canDrawOverlays(this)) {
+                showFloatingOverlay()
+            }
+        }
+        if (!locationTrackingStarted) {
+            locationTrackingStarted = true
+            if (!isSimulating && intervalTracker.restoreFromSnapshot(this)) {
+                mainHandler.post(intervalTick)
+                recomputeRadarState()
+            }
+            startGpsTracking()
+        }
+        return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -403,11 +427,14 @@ class RoadGuardService : Service(), LocationListener {
             lastAccurateFixTime = now
         }
 
+        lastLocationElapsedMs = location.elapsedRealtimeNanos / 1_000_000
         val prevLat = currentLat
         val prevLng = currentLng
         currentLat = location.latitude
         currentLng = location.longitude
-        currentSpeedKmh = if (location.hasSpeed()) {
+        currentAccuracyMeters = if (location.hasAccuracy()) location.accuracy else 0f
+        hasMeasuredSpeed = location.hasSpeed() && location.speed.isFinite() && location.speed >= 0f
+        currentSpeedKmh = if (hasMeasuredSpeed) {
             (location.speed * 3.6f).roundToInt().coerceAtLeast(0)
         } else {
             0
@@ -442,14 +469,12 @@ class RoadGuardService : Service(), LocationListener {
         mainHandler.removeCallbacks(intervalTick)
         intervalTracker.reset()
         isDrivingActive = true
-        simScenarioIndex = scenarioIdx % 7
+        simScenarioIndex = scenarioIdx % 8
         simStep = 0
         isSimulating = true
         hasValidBearing = true
         voiceEngine.resetMemory()
-        approachingCameraId = null
-        approachingCameraMinDist = Double.MAX_VALUE
-        passedCameraCooldownMap.clear()
+        lockTracker.reset()
         completedTunnelApproachDir = null
 
         when (simScenarioIndex) {
@@ -537,8 +562,8 @@ class RoadGuardService : Service(), LocationListener {
                     evDesc = "雪山隧道內雙白線禁止變換車道，請保持安全車距"
                 )
             }
-            else -> {
-                simRouteName = "模擬路線 7：國道一號南下 158.6K (后里避車彎警車與雷射槍出沒 110)"
+            6 -> {
+                simRouteName = "模擬路線 7：國道一號南下 158.6K (后里避車彎警察駐點與雷射槍 110)"
                 currentLat = 24.3400
                 currentLng = 120.7185
                 currentBearingDeg = 180f // 往南行駛
@@ -548,8 +573,40 @@ class RoadGuardService : Service(), LocationListener {
                     camAddr = "臺中市后里區國道一號南下 158.6K 大安溪橋南端避車彎【經常出沒移動式測速】",
                     evLat = 24.3250, evLng = 120.7185, isClosure = false,
                     evRoad = "國道一號南下后里路段",
-                    evDesc = "前方常有流動警車雷射槍取締，請減速慢行"
+                    evDesc = "前方常有流動警察駐點雷射槍取締，請減速慢行"
                 )
+            }
+            else -> {
+                // TASK-MULTI-05：連續兩支測速（國道一號南下：固定測速 110 -> 警察駐點 110），起始車速 115
+                simRouteName = "模擬路線 8：國道一號南下連續兩支（固定測速 110 ➔ 700m 後警察駐點 110）"
+                currentLat = 24.3400
+                currentLng = 120.7185
+                currentBearingDeg = 180f // 往南行駛
+                currentSpeedKmh = 115
+                ensureDemoTargetsExist(
+                    camLat = 24.3368, camLng = 120.7185, limit = 110, camType = CameraType.FIXED,
+                    camAddr = "國道一號南向158.0公里固定測速",
+                    evLat = 24.3200, evLng = 120.7185, isClosure = false,
+                    evRoad = "國道一號南下后里路段",
+                    evDesc = "前方路段車流順暢，請保持安全車距"
+                )
+                repository.editDemoTargets { data ->
+                    data.cameras.add(
+                        1,
+                        SpeedCamera(
+                            id = "SIM-CAM-7-SECOND",
+                            city = "實境試駕",
+                            region = "測試路段",
+                            address = "國道一號南下 158.6K 大安溪橋南端避車彎【經常出沒移動式測速】",
+                            dept = "國道警局",
+                            lat = 24.3312,
+                            lng = 120.7185,
+                            directText = "往南",
+                            speedLimit = 110,
+                            type = CameraType.HOTSPOT
+                        )
+                    )
+                }
             }
         }
 
@@ -577,9 +634,7 @@ class RoadGuardService : Service(), LocationListener {
         }
         positionBeforeDemo = null
         voiceEngine.resetMemory()
-        passedCameraCooldownMap.clear()
-        approachingCameraId = null
-        approachingCameraMinDist = Double.MAX_VALUE
+        lockTracker.reset()
         completedTunnelApproachDir = null
         intervalTracker.reset()
         if (intervalTracker.restoreFromSnapshot(this)) mainHandler.post(intervalTick)
@@ -650,14 +705,24 @@ class RoadGuardService : Service(), LocationListener {
 
 
         // 模擬接近測速桿後自動微調車速
+        val maxSteps = if (simScenarioIndex == 7) 56 else 45
         if (simStep in 18..28) {
             currentSpeedKmh = (currentSpeedKmh - 2).coerceAtLeast(36)
-        } else if (simStep > 45) {
+        } else if (simStep > maxSteps) {
             simStep = 0
-            startDemoSimulation((simScenarioIndex + 1) % 7)
+            startDemoSimulation((simScenarioIndex + 1) % 8)
             return
         }
         recomputeRadarState(newLocation = true)
+    }
+
+    /** 車輛目前位置相對於某支測速點的距離、夾角與直線車道延伸偏距。 */
+    private var currentAccuracyMeters: Float = 0f
+
+    private fun observeCamera(cam: SpeedCamera): CameraLockTracker.Observation {
+        val dist = GeoUtils.distanceMeters(currentLat, currentLng, cam.lat, cam.lng)
+        val rel = GeoUtils.angleDiff(currentBearingDeg.toDouble(), GeoUtils.bearingDeg(currentLat, currentLng, cam.lat, cam.lng))
+        return CameraLockTracker.Observation.straight(dist, rel)
     }
 
     /**
@@ -665,45 +730,83 @@ class RoadGuardService : Service(), LocationListener {
      */
     fun recomputeRadarState(newLocation: Boolean = false) {
         val data = repository.roadData
+        val pathIndex = repository.approachPaths.currentIndex
         val now = System.currentTimeMillis()
         val canAlert = isDrivingActive || isSimulating
         val insideHsuehshan = GeoUtils.isInsideHsuehshanTunnel(currentLat, currentLng)
+        val matchedOsmRoad = repository.osmTiles.matchCurrentRoad(currentLat, currentLng, currentBearingDeg)
 
-        // 清理過期的已通過測速桿冷卻紀錄 (65 秒後釋放)
-        passedCameraCooldownMap.entries.removeIf { now - it.value > 65_000L }
+        // 「不重複提醒」記憶到期（10 分鐘或離開 2 公里）時，同步清除該測速點的語音階段記憶
+        lockTracker.expireMemory(now, currentLat, currentLng) { id ->
+            data.cameras.firstOrNull { it.id == id }
+        }.forEach { voiceEngine.forgetCamera(it) }
 
-        // 1. 檢查上一支正在接近中的測速桿是否已經「通過車身」(使用向量通過門閥判定)
-        if (approachingCameraId != null) {
-            val trackedCam = data.cameras.firstOrNull { it.id == approachingCameraId }
-            if (trackedCam != null) {
-                val curDist = GeoUtils.distanceMeters(currentLat, currentLng, trackedCam.lat, trackedCam.lng)
-                val curBearing = GeoUtils.bearingDeg(currentLat, currentLng, trackedCam.lat, trackedCam.lng)
-                val curRelAngle = GeoUtils.angleDiff(currentBearingDeg.toDouble(), curBearing)
-
-                val isHighSpeed = CameraAlertPolicy.isFreeway(trackedCam) || CameraAlertPolicy.isElevatedRoad(trackedCam)
-                val isPassed = CameraAlertPolicy.isCameraPassedByVector(
-                    currentDist = curDist,
-                    relAngleDeg = curRelAngle,
-                    minApproachedDist = approachingCameraMinDist,
-                    isFreewayOrElevated = isHighSpeed
-                )
-
-                if (isPassed) {
-                    if (canAlert) {
-                        voiceEngine.playCameraPassedChime()
-                    }
-                    passedCameraCooldownMap[trackedCam.id] = now
-                    approachingCameraId = null
-                    approachingCameraMinDist = Double.MAX_VALUE
+        // 1. 更新已鎖定的測速點（TASK-CURVE-03 / TASK-OSM-04）：
+        //    - 有接近路段時：沿路段更新剩餘距離，離開路段靜默解除，走到路段終點才算通過並響叮咚
+        //    - 無接近路段時（退路）：依直線幾何與「確認通過／偏離路線／近距離不在本車道／逾時」結束
+        val headingReliable = isSimulating || (hasValidBearing && currentSpeedKmh >= CameraLockTracker.MOVING_SPEED_KMH)
+        for (lockedId in lockTracker.lockedIds()) {
+            val lock = lockTracker.lockOf(lockedId)
+            if (lock?.camera?.type == CameraType.HOTSPOT && !voiceEngine.isHotspotAlertEnabled) {
+                lockTracker.dismissDisabledAlert(lockedId)
+                voiceEngine.forgetCamera(lockedId)
+                continue
+            }
+            val lockedCam = lock?.camera?.takeIf { locked ->
+                data.cameras.any { it.id == locked.id && it.lat == locked.lat && it.lng == locked.lng }
+            }
+            val matchedPath = lock?.matchedPath
+            val ended = if (lockedCam != null && matchedPath != null) {
+                if (!newLocation && insideHsuehshan) {
+                    lockTracker.advanceDeadReckoning(lockedId, currentSpeedKmh, now)
+                    null
+                } else {
+                    val pathStatus = PathMatcher.evaluatePath(
+                        path = matchedPath,
+                        lat = currentLat,
+                        lng = currentLng,
+                        bearingDeg = currentBearingDeg,
+                        speedKmh = currentSpeedKmh,
+                        accuracyMeters = if (isSimulating) 0f else currentAccuracyMeters
+                    )
+                    lockTracker.updateOnPath(lockedId, pathStatus, currentSpeedKmh, now)
                 }
             } else {
-                approachingCameraId = null
-                approachingCameraMinDist = Double.MAX_VALUE
+                val obs = lockedCam?.let { observeCamera(it) }
+                lockTracker.update(
+                    cameraId = lockedId,
+                    observation = obs,
+                    speedKmh = currentSpeedKmh,
+                    isFreewayOrElevated = lockedCam != null && CameraLockTracker.isFreewayOrElevated(lockedCam),
+                    corridorMeters = if (lockedCam != null && obs != null) CameraAlertPolicy.maxCrossTrackMeters(lockedCam, obs.distanceMeters) else 0.0,
+                    headingReliable = headingReliable,
+                    nowMs = now
+                )
+            }
+            if (ended?.reason == CameraLockTracker.EndReason.PASSED && canAlert) {
+                voiceEngine.playCameraPassedChime()
+            }
+        }
+        // 確認通過、且已離開 500 m 以上：清除語音階段記憶，下次經過會重新完整提醒
+        for (passedId in lockTracker.passedAwaitingStageForget()) {
+            val passedCam = data.cameras.firstOrNull { it.id == passedId }
+            val away = passedCam == null || GeoUtils.distanceMeters(currentLat, currentLng, passedCam.lat, passedCam.lng) > CameraLockTracker.STAGE_FORGET_DISTANCE
+            if (away) {
+                voiceEngine.forgetCamera(passedId)
+                lockTracker.markStagesForgotten(passedId)
             }
         }
 
-        // 2. 篩選車頭正前方走廊內的候選測速照相與地圖全域可見標示
+        // 2. 篩選車頭正前方走廊（或 OpenStreetMap 接近路段）內的候選測速照相與地圖全域可見標示
         val useDirectionalFilter = forwardConeOnly && (hasValidBearing || currentSpeedKmh > 3 || isSimulating)
+        val pathMatchesByCam = PathMatcher.findCandidateMatches(
+            index = pathIndex,
+            lat = currentLat,
+            lng = currentLng,
+            bearingDeg = currentBearingDeg,
+            speedKmh = currentSpeedKmh,
+            accuracyMeters = if (isSimulating) 0f else currentAccuracyMeters
+        ).associateBy { it.cameraKey }
         val candidateCameras = ArrayList<ScoredCamera>()
         val mapVisibleCams = ArrayList<Pair<SpeedCamera, Double>>()
 
@@ -719,52 +822,48 @@ class RoadGuardService : Service(), LocationListener {
                 }
             }
             if (cam.type == CameraType.HOTSPOT && !voiceEngine.isHotspotAlertEnabled) continue
-            if (passedCameraCooldownMap.containsKey(cam.id)) continue
+            val isLockedCam = lockTracker.isLocked(cam.id)
+            if (!isLockedCam && CameraAlertPolicy.shouldSuppressByRoadLevel(matchedOsmRoad?.roadLevel, cam.roadLevel)) continue
 
             if (dLat > 0.035 || dLng > 0.035) continue
 
-            val dist = GeoUtils.distanceMeters(currentLat, currentLng, cam.lat, cam.lng)
-            if (dist > 3000.0) continue
+            val straightDist = GeoUtils.distanceMeters(currentLat, currentLng, cam.lat, cam.lng)
+            if (straightDist > 3000.0) continue
+
+            // 高架／平面重疊道路：依使用者決策「不管車速都提醒」，不再以車速排除平面測速桿
+            if (CameraAlertPolicy.excludeAtLowSpeed(cam, currentSpeedKmh, isSimulating,
+                    insideHsuehshan, isLockedCam, false)) {
+                continue
+            }
+
+            // 若該測速點在 OpenStreetMap 接近路段索引中有對應路段，一律以接近路段比對與沿路距離為準
+            if (pathIndex.hasPathForCamera(cam.id)) {
+                val pathMatch = pathMatchesByCam[cam.id] ?: continue
+                val alongDist = pathMatch.remainingAlongRoadMeters
+                if (!isLockedCam && !lockTracker.canLock(cam.id, alongDist, now)) continue
+                candidateCameras.add(ScoredCamera(cam, alongDist, pathMatch.headingDiffDeg))
+                continue
+            }
+
+            // 退路（無接近路段的點，如自訂點、模擬點、unmatched 點）：沿用階段 A 幾何規則
+            if (!isLockedCam && !lockTracker.canLock(cam.id, straightDist, now)) continue
 
             val targetBearing = GeoUtils.bearingDeg(currentLat, currentLng, cam.lat, cam.lng)
             val relAngle = GeoUtils.angleDiff(currentBearingDeg.toDouble(), targetBearing)
-            val crossTrack = GeoUtils.crossTrackDistanceMeters(dist, relAngle)
-
-            // 國道/快速/高架道路 vs 一般平面道路 車速與道路等級智慧分流 (避免橋上抓橋下、橋下抓橋上)
-            val isFreewayCam = CameraAlertPolicy.isFreeway(cam) || CameraAlertPolicy.isElevatedRoad(cam) ||
-                    cam.address.contains("高架") || cam.address.contains("快速") || cam.speedLimit >= 80
-            val isRampCam = cam.address.contains("匝道") || cam.address.contains("出口") ||
-                    cam.address.contains("入口") || cam.address.contains("交流道")
-
-            if ((currentSpeedKmh >= 60 && CameraAlertPolicy.isElevatedRoad(cam)) || (currentSpeedKmh >= 82)) {
-                // 高架/快速行駛時，排除橋下速限 <= 50 之市區平面測速桿
-                if (cam.speedLimit <= 50 && !isFreewayCam && !isRampCam) {
-                    continue
-                }
-            }
-            if (CameraAlertPolicy.excludeAtLowSpeed(cam, currentSpeedKmh, isSimulating,
-                    insideHsuehshan, approachingCameraId == cam.id, false)) {
-                continue
-            }
+            val crossTrack = GeoUtils.crossTrackDistanceMeters(straightDist, relAngle)
 
             if (useDirectionalFilter) {
                 // (A) 嚴格比對測速桿地址與拍攝方向
                 if (!GeoUtils.isCameraDirectionCompatible(currentBearingDeg, cam.address, cam.directText)) {
                     continue
                 }
-                // (B) 前向錐形角度與橫向偏距走廊 (Cross-Track Corridor) 過濾，剔除隔壁平行道路
-                val maxConeAngle = when {
-                    dist <= 350.0 -> 35.0
-                    dist <= 750.0 -> 40.0
-                    else -> 45.0
-                }
-                val maxCrossTrack = CameraAlertPolicy.maxCrossTrackMeters(cam, dist)
-                if (relAngle > maxConeAngle || crossTrack > maxCrossTrack) {
+                // (B) 前向錐形角度與橫向偏距走廊 (Cross-Track Corridor) 過濾，剔除隔壁平行道路（只用於第一次鎖定）
+                if (!CameraLockTracker.inForwardCorridor(cam, straightDist, relAngle, crossTrack)) {
                     continue
                 }
             }
 
-            candidateCameras.add(ScoredCamera(cam, dist, relAngle))
+            candidateCameras.add(ScoredCamera(cam, straightDist, relAngle))
         }
 
         // 依「前向距離 + 橫向偏距權重」排序，優先鎖定正前方車道上的測速桿
@@ -775,32 +874,73 @@ class RoadGuardService : Service(), LocationListener {
         mapVisibleCams.sortBy { it.second }
         val mapVisibleCamerasList = mapVisibleCams.take(75).map { it.first }
 
-        // 依測速桿速限與目前車速決定有效鎖定半徑（避免市區 40km/h 測速桿在 1 公里外過早鎖定）
-        val nearestCam = candidateCameras.firstOrNull { sc ->
-            val maxLockRadius = CameraAlertPolicy.lockRadiusMeters(sc.camera, currentSpeedKmh)
-            sc.distanceMeters <= maxLockRadius
+        // TASK-MULTI-01 / MULTI-02：把已鎖定（彎道中維持）與候選測速點合流，選出最多 2 個同時提醒群組
+        val queueCandidates = ArrayList<ScoredCamera>(candidateCameras.size + 2)
+        val seenCandidateIds = HashSet<String>()
+        for (lockedId in lockTracker.lockedIds()) {
+            val lk = lockTracker.lockOf(lockedId) ?: continue
+            queueCandidates.add(ScoredCamera(lk.camera, lk.lastDistanceMeters, lk.lastRelativeAngleDeg))
+            seenCandidateIds.add(lockedId)
+        }
+        for (sc in candidateCameras) {
+            if (seenCandidateIds.add(sc.camera.id)) {
+                queueCandidates.add(sc)
+            }
         }
 
-        // 若原本鎖定的測速桿已不在前方且曾接近至 <= 220m，觸發通過叮咚音並加入冷卻
-        if (canAlert && approachingCameraId != null) {
-            val stillSame = nearestCam?.camera?.id == approachingCameraId
-            if (!stillSame && approachingCameraMinDist <= 220.0) {
-                voiceEngine.playCameraPassedChime()
-                passedCameraCooldownMap[approachingCameraId!!] = now
-                approachingCameraId = null
-                approachingCameraMinDist = Double.MAX_VALUE
+        val lockedIdSet = lockTracker.lockedIds().toSet()
+        val alertGroups = CameraAlertQueue.selectAlertGroups(queueCandidates, currentSpeedKmh, lockedIdSet)
+
+        // 將入選群組的主測速點加入 lockTracker（每支各自追蹤通過、冷卻與叮咚）
+        for (group in alertGroups) {
+            val cam = group.primaryCamera
+            if (!lockTracker.isLocked(cam.id) &&
+                group.distanceMeters <= CameraAlertPolicy.lockRadiusMeters(cam, currentSpeedKmh)
+            ) {
+                val pathMatch = pathMatchesByCam[cam.id]
+                if (pathMatch != null) {
+                    lockTracker.lockOnPath(cam, pathMatch, now)
+                } else {
+                    lockTracker.lock(cam, CameraLockTracker.Observation.straight(group.distanceMeters, group.relativeAngleDeg), now)
+                }
             }
         }
-        if (canAlert && nearestCam != null) {
-            if (nearestCam.camera.id != approachingCameraId) {
-                approachingCameraId = nearestCam.camera.id
-                approachingCameraMinDist = nearestCam.distanceMeters
-            } else if (nearestCam.distanceMeters < approachingCameraMinDist) {
-                approachingCameraMinDist = nearestCam.distanceMeters
+
+        val nearestCam = alertGroups.firstOrNull()?.toScoredCamera()
+            ?: lockTracker.primary()?.let {
+                ScoredCamera(it.camera, it.lastDistanceMeters, it.lastRelativeAngleDeg)
             }
-            voiceEngine.checkAndAnnounceCamera(nearestCam.camera, nearestCam.distanceMeters, currentSpeedKmh)
-            val isCamOver = currentSpeedKmh > nearestCam.camera.speedLimit
-            voiceEngine.checkAndPlayProximityBeep(nearestCam.distanceMeters, isCamOver, now)
+        val effectiveCamLimit = CameraAlertQueue.effectiveSpeedLimit(alertGroups, currentSpeedKmh)
+            ?: nearestCam?.camera?.speedLimit
+        val effectiveRoadLimit = effectiveCamLimit ?: matchedOsmRoad?.maxspeedKmh
+        val rawOverspeed = effectiveRoadLimit != null &&
+            currentSpeedKmh > (effectiveRoadLimit + voiceEngine.overspeedToleranceKmh)
+        val isOverspeed = overspeedDebouncer.update(rawOverspeed, now, immediate = isSimulating)
+
+        if (canAlert && alertGroups.isNotEmpty()) {
+            voiceEngine.checkAndAnnounceCameraGroups(alertGroups, currentSpeedKmh, isConfirmedOverspeed = isOverspeed)
+            voiceEngine.checkAndPlayProximityBeep(alertGroups.first().distanceMeters, isOverspeed, now)
+        } else if (canAlert && nearestCam != null) {
+            voiceEngine.checkAndAnnounceCamera(nearestCam.camera, nearestCam.distanceMeters, currentSpeedKmh, isConfirmedOverspeed = isOverspeed)
+            voiceEngine.checkAndPlayProximityBeep(nearestCam.distanceMeters, isOverspeed, now)
+        }
+
+        // TASK-CURVE-05：若開啟行車軌跡記錄（除錯用），每秒寫入一列 CSV
+        if (newLocation && canAlert && ::tripTraceRecorder.isInitialized) {
+            val primaryLock = lockTracker.primary()
+            val obs = primaryLock?.camera?.let { observeCamera(it) }
+            tripTraceRecorder.recordIfEnabled(
+                nowMs = now,
+                lat = currentLat,
+                lng = currentLng,
+                speedKmh = currentSpeedKmh,
+                bearingDeg = currentBearingDeg,
+                accuracyM = currentAccuracyMeters,
+                lockedCameraId = primaryLock?.camera?.id,
+                lockState = if (primaryLock != null) "LOCKED" else "IDLE",
+                distanceM = primaryLock?.lastDistanceMeters,
+                residualM = obs?.residualMeters
+            )
         }
 
         // 區間測速生命週期引擎更新
@@ -908,23 +1048,19 @@ class RoadGuardService : Service(), LocationListener {
         }
         if (canAlert && alertEvent != null) {
             // 智慧警報融合：若同時有測速照相逼近 (<= 450m) 且道路封閉/施工在前方 (<= 600m)，融合為單一句型播報
-            val isOver = nearestCam != null && currentSpeedKmh > (nearestCam.camera.speedLimit + voiceEngine.overspeedToleranceKmh)
             val shouldFuse = nearestCam != null && nearestCam.distanceMeters <= 450.0 && alertEvent.distanceMeters <= 600.0
             if (shouldFuse) {
-                voiceEngine.announceFusedAlert(nearestCam.camera, nearestCam.distanceMeters, alertEvent.event, isOver)
+                voiceEngine.announceFusedAlert(nearestCam.camera, nearestCam.distanceMeters, alertEvent.event, isOverspeed)
             } else {
                 voiceEngine.checkAndAnnounceRoadEvent(alertEvent.event, alertEvent.distanceMeters)
             }
         }
 
-        val isOverspeed = nearestCam != null &&
-                currentSpeedKmh > (nearestCam.camera.speedLimit + voiceEngine.overspeedToleranceKmh)
-
         if (canAlert && (nearestCam != null || alertEvent != null || zoneStatus.state == IntervalSpeedTracker.State.COMPLETED)) {
             val arbOut = AlertArbitrator.arbitrate(
                 ArbitrationInput(
                     currentSpeedKmh = currentSpeedKmh,
-                    speedLimitKmh = nearestCam?.camera?.speedLimit ?: zoneStatus.camera?.speedLimit ?: 0,
+                    speedLimitKmh = effectiveCamLimit ?: zoneStatus.camera?.speedLimit ?: 0,
                     distanceToCameraMeters = nearestCam?.distanceMeters,
                     nearestCamera = nearestCam?.camera,
                     activeRoadEvent = alertEvent?.event,
@@ -950,33 +1086,51 @@ class RoadGuardService : Service(), LocationListener {
         val angleToSouthEntrance = GeoUtils.angleDiff(currentBearingDeg.toDouble(), bearingToSouthEntrance)
         val angleToNorthEntrance = GeoUtils.angleDiff(currentBearingDeg.toDouble(), bearingToNorthEntrance)
 
-        // 若已進入隧道內部，或已經通過洞口 (距離 < 320m 或洞口轉至車尾 > 70°)，鎖定該方向已完成提醒
+        // 若已進入隧道內部，或已經通過洞口 (距離 < 250m 或洞口轉至車尾 > 70°)，鎖定該方向已完成提醒
         if (insideHsuehshan) {
-            completedTunnelApproachDir = if (GeoUtils.angleDiff(currentBearingDeg.toDouble(), 138.0) <= 90.0) "S" else "N"
+            val tunnelDir = if (GeoUtils.angleDiff(currentBearingDeg.toDouble(), 138.0) <= 90.0) "S" else "N"
+            completedTunnelApproachDir = tunnelDir
+            if (!wasInsideHsuehshan) {
+                wasInsideHsuehshan = true
+                hsuehshanEngine.startTunnel(tunnelDir, currentSpeedKmh, now)
+                if (canAlert && voiceEngine.isTunnelLaneAlertEnabled) {
+                    voiceEngine.speakNow("雪山隧道全程科技執法，速限 70 至 90，禁止變換車道。", urgentTone = false)
+                }
+            }
+            val vdAdvice = tw.roadguard.aegis.data.HsuehshanTunnelClient.getAdvice(tunnelDir, 0.0, isApproaching = false)
+            val vdSpeed = if (lastTunnelRecommendedLane == "outer") vdAdvice.outerSpeedKmh else vdAdvice.innerSpeedKmh
+            val hardBrake = prevSpeedForBrakeKmh - currentSpeedKmh >= 15
+            hsuehshanEngine.stepTunnel(vdSpeed, now, hardBrakeDetected = hardBrake)
         } else {
-            if (voiceEngine.hasAnnouncedTunnel("S") && (distToSouthEntrance < 320.0 || angleToSouthEntrance > 65.0)) {
+            if (wasInsideHsuehshan) {
+                wasInsideHsuehshan = false
+                hsuehshanEngine.resetTunnel()
+            }
+            if (voiceEngine.hasAnnouncedTunnel("S") && (distToSouthEntrance < 250.0 || angleToSouthEntrance > 65.0)) {
                 completedTunnelApproachDir = "S"
             }
-            if (voiceEngine.hasAnnouncedTunnel("N") && (distToNorthEntrance < 320.0 || angleToNorthEntrance > 65.0)) {
+            if (voiceEngine.hasAnnouncedTunnel("N") && (distToNorthEntrance < 250.0 || angleToNorthEntrance > 65.0)) {
                 completedTunnelApproachDir = "N"
             }
         }
+        prevSpeedForBrakeKmh = currentSpeedKmh
 
         // 當完全駛離雪山隧道兩端洞口 (> 4500m 且不在隧道內)，才重置進洞提醒記憶
         if (!insideHsuehshan && distToSouthEntrance > 4500.0 && distToNorthEntrance > 4500.0) {
             completedTunnelApproachDir = null
             voiceEngine.resetTunnelAnnounced()
+            hsuehshanEngine.resetApproach()
         }
 
         val isApproachingSouth = !insideHsuehshan &&
                 completedTunnelApproachDir != "S" &&
-                distToSouthEntrance in 320.0..2500.0 &&
+                distToSouthEntrance in 250.0..2200.0 &&
                 angleToSouthEntrance <= 48.0 &&
                 GeoUtils.angleDiff(currentBearingDeg.toDouble(), 138.0) <= 55.0
 
         val isApproachingNorth = !insideHsuehshan &&
                 completedTunnelApproachDir != "N" &&
-                distToNorthEntrance in 320.0..2500.0 &&
+                distToNorthEntrance in 250.0..2200.0 &&
                 angleToNorthEntrance <= 48.0 &&
                 (GeoUtils.angleDiff(currentBearingDeg.toDouble(), 320.0) <= 55.0 ||
                         GeoUtils.angleDiff(currentBearingDeg.toDouble(), 345.0) <= 50.0)
@@ -992,11 +1146,24 @@ class RoadGuardService : Service(), LocationListener {
         }
 
         if (canAlert && tunnelAdvice != null && tunnelAdvice.isApproachingEntrance) {
-            voiceEngine.checkAndAnnounceHsuehshanTunnel(tunnelAdvice)
+            val distToEntrance = if (tunnelAdvice.direction == "S") distToSouthEntrance else distToNorthEntrance
+            val decision = hsuehshanEngine.evaluateApproach(tunnelAdvice, distToEntrance)
+            if (decision != null) {
+                if (decision.recommendedLane.isNotBlank()) {
+                    lastTunnelRecommendedLane = decision.recommendedLane
+                }
+                voiceEngine.speakTunnelDecision(decision)
+            }
         }
 
+        val hybridPos = if (insideHsuehshan) hsuehshanEngine.currentTunnelPosition(now) else null
+        val effectiveIntervalZone = inInterval || hybridPos != null
+        val effectiveIntervalRemSec = if (inInterval) intervalRemSec else (hybridPos?.remainingLegalSeconds ?: 0)
         val intervalProgress = if (inInterval && zoneStatus.zoneLengthMeters > 0.0) {
             (zoneStatus.distanceTraveledMeters / zoneStatus.zoneLengthMeters).toFloat().coerceIn(0f, 1f)
+        } else if (hybridPos != null && hybridPos.tunnelLengthMeters > 0.0) {
+            // 採用 maxPosM（最早可能到達位置）提早高亮進度
+            (hybridPos.maxPosM / hybridPos.tunnelLengthMeters).toFloat().coerceIn(0f, 1f)
         } else 0f
 
         val snapshot = RadarSnapshot(
@@ -1009,10 +1176,11 @@ class RoadGuardService : Service(), LocationListener {
             isSimulating = isSimulating,
             simRouteName = simRouteName,
             nearestCamera = nearestCam,
+            alertCameras = alertGroups,
             isOverspeed = isOverspeed,
-            inIntervalZone = inInterval,
-            intervalAvgSpeedKmh = intervalAvg,
-            intervalRemainingSec = intervalRemSec,
+            inIntervalZone = effectiveIntervalZone,
+            intervalAvgSpeedKmh = if (inInterval) intervalAvg else (hybridPos?.blendedSpeedKmh ?: 0),
+            intervalRemainingSec = effectiveIntervalRemSec,
             nearestRoadEvent = alertEvent,
             nearbyEvents = candidateEvents.take(30),
             nearbyCameras = candidateCameras.take(25),
@@ -1024,7 +1192,11 @@ class RoadGuardService : Service(), LocationListener {
             tunnelLaneAdvice = tunnelAdvice,
             isDeadReckoning = zoneStatus.isDeadReckoning,
             intervalProgressFraction = intervalProgress,
-            intervalSpeedLimit = zoneStatus.camera?.speedLimit ?: 0
+            intervalSpeedLimit = zoneStatus.camera?.speedLimit ?: 0,
+            hasLocationFix = lastLocationElapsedMs?.let { android.os.SystemClock.elapsedRealtime() - it <= 10_000 } == true,
+            hasMeasuredSpeed = hasMeasuredSpeed,
+            osmRoadSpeedLimitKmh = matchedOsmRoad?.maxspeedKmh,
+            currentRoadLevel = matchedOsmRoad?.roadLevel ?: RoadLevel.UNKNOWN
         )
         publishSnapshot(snapshot)
     }

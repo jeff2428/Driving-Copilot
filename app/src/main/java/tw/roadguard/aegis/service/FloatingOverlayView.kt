@@ -49,8 +49,19 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
             setStroke(dp(5), Color.parseColor("#E63946"))
         }
     }
-    val currentSpeed = label("0", 36f, "#00F5D4", true).apply { gravity = Gravity.CENTER }
-    val cameraTitle = label("📸 測速雷達待命中", 14f, "#FFFFFF", true)
+    val currentSpeed = label("—", 36f, "#F8FAFC", true).apply {
+        gravity = Gravity.CENTER
+        fontFeatureSettings = "tnum"
+    }
+    val cameraTitle = label("📸 測速雷達待命中", 14f, "#FFFFFF", true).apply {
+        setSingleLine(true)
+        ellipsize = android.text.TextUtils.TruncateAt.END
+    }
+    val secondaryCameraLabel = label("", 12f, "#CBD5E1", true).apply {
+        setSingleLine(true)
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        visibility = View.GONE
+    }
     val deadReckoningBadge = label("📡 隧道慣性推估", 11f, "#E0F2FE", true).apply {
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -106,6 +117,9 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
             bottomMargin = dp(2)
         })
         addView(cameraDistanceText)
+        addView(secondaryCameraLabel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(2)
+        })
         addView(roadAlert)
         addView(progressTrack, LayoutParams(LayoutParams.MATCH_PARENT, dp(4)).apply {
             topMargin = dp(5)
@@ -132,7 +146,7 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
      * 通話中靜音模式與超速警示之平滑玻璃呼吸閃爍效果 (Visual Flash)
      */
     fun triggerVisualAlertFlash(isUrgent: Boolean) {
-        if (isFlashingAlert) return
+        if (isFlashingAlert || !ValueAnimator.areAnimatorsEnabled()) return
         val previousBackground = background
         isFlashingAlert = true
         post {
@@ -140,7 +154,7 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
             val peakStroke = if (isUrgent) Color.parseColor("#FF2E4C") else Color.parseColor("#FBBF24")
             val baseFill = Color.parseColor("#F00B132B")
             val peakFill = if (isUrgent) Color.parseColor("#EA3F0D1D") else Color.parseColor("#EA2E2208")
-            startFlashAnimator(baseStroke, peakStroke, baseFill, peakFill, cycles = 5.0)
+            startFlashAnimator(baseStroke, peakStroke, baseFill, peakFill, cycles = 1.0)
         }
         postDelayed({
             flashAnimator?.cancel()
@@ -156,7 +170,7 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
      * 國道警車經常出沒點超速警戒之紅藍警燈平滑呼吸閃爍效果 (Police Red-Blue Alert Flash)
      */
     fun triggerPoliceAlertFlash() {
-        if (isFlashingAlert) return
+        if (isFlashingAlert || !ValueAnimator.areAnimatorsEnabled()) return
         val previousBackground = background
         isFlashingAlert = true
         post {
@@ -164,7 +178,7 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
             val blueStroke = Color.parseColor("#1E90FF")
             val redFill = Color.parseColor("#EA3A0E1B")
             val blueFill = Color.parseColor("#EA0E2242")
-            startFlashAnimator(redStroke, blueStroke, redFill, blueFill, cycles = 6.0)
+            startFlashAnimator(redStroke, blueStroke, redFill, blueFill, cycles = 1.0)
         }
         postDelayed({
             flashAnimator?.cancel()
@@ -216,6 +230,7 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
 
     fun applyConfig(config: OverlayDisplayConfig) {
         if (lastConfig == config) return
+        val wasPoliceOverspeed = lastConfig?.let { it.isPoliceAlert && it.isOverspeed } == true
         lastConfig = config
         roadAlert.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (config.cameraTitleText == null) 20f else 14f)
         currentMode = config.mode
@@ -223,10 +238,10 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
         if (config.isOverspeed) {
             currentSpeed.setTextColor(Color.parseColor("#FF2E4C"))
         } else {
-            currentSpeed.setTextColor(Color.parseColor("#00F5D4"))
+            currentSpeed.setTextColor(Color.parseColor("#F8FAFC"))
         }
 
-        if (config.isPoliceAlert && config.isOverspeed && !isFlashingAlert) {
+        if (config.isPoliceAlert && config.isOverspeed && !wasPoliceOverspeed) {
             triggerPoliceAlertFlash()
         }
 
@@ -234,6 +249,7 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
             speedLimit.visibility = View.GONE
             infoColumn.visibility = View.GONE
             cameraTitle.visibility = View.GONE
+            secondaryCameraLabel.visibility = View.GONE
             deadReckoningBadge.visibility = View.GONE
             cameraDistanceText.visibility = View.GONE
             roadAlert.visibility = View.GONE
@@ -269,6 +285,14 @@ internal class FloatingOverlayView(context: Context) : LinearLayout(context) {
                 cameraDistanceText.visibility = View.VISIBLE
             } else {
                 cameraDistanceText.visibility = View.GONE
+            }
+
+            if (config.secondaryCameraText != null) {
+                secondaryCameraLabel.text = config.secondaryCameraText
+                secondaryCameraLabel.setTextColor(Color.parseColor(config.secondaryCameraColorHex))
+                secondaryCameraLabel.visibility = View.VISIBLE
+            } else {
+                secondaryCameraLabel.visibility = View.GONE
             }
 
             if (config.roadAlertText != null) {

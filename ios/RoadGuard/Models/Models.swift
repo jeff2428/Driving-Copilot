@@ -185,7 +185,20 @@ public struct ScoredRoadEvent: Identifiable {
 }
 
 // MARK: - 雪山隧道即時車道建議
+public enum TunnelObservationStatus: String, Codable {
+    case valid, stale, unavailable
+}
+
 public struct HsuehshanAdvice: Codable {
+    public let observationStatus: TunnelObservationStatus?
+    public var hasLaneRecommendation: Bool {
+        observationStatus == .valid && (recommendedLane == "inner" || recommendedLane == "outer")
+    }
+
+    public var unavailableMessage: String {
+        observationStatus == .stale ? "即時資料已過期" : "暫無即時資料"
+    }
+
     public let direction: String // "S" or "N"
     public let directionLabel: String // "南下 (往宜蘭)" or "北上 (往台北)"
     public let towards: String
@@ -209,20 +222,22 @@ public struct HsuehshanAdvice: Codable {
         directionLabel: String = "南下 (往宜蘭)",
         towards: String = "往宜蘭",
         distanceToEntranceMeters: Double = 0.0,
-        recommendedLane: String = "outer",
-        recommendedLaneName: String = "外側車道",
-        recommendedLaneSide: String = "右線",
-        reason: String = "外側車道較順暢",
+        recommendedLane: String = "",
+        recommendedLaneName: String = "",
+        recommendedLaneSide: String = "",
+        reason: String = "",
         diffKmh: Int = 0,
         innerSpeedKmh: Int? = nil,
         outerSpeedKmh: Int? = nil,
         innerTravelMin: Double? = nil,
         outerTravelMin: Double? = nil,
-        tunnelTravelMin: Double? = 8.5,
+        tunnelTravelMin: Double? = nil,
         alertEvent: String? = nil,
         isApproachingEntrance: Bool = false,
-        dataTime: String = "--:--"
+        dataTime: String = "--:--",
+        observationStatus: TunnelObservationStatus = .unavailable
     ) {
+        self.observationStatus = observationStatus
         self.direction = direction
         self.directionLabel = directionLabel
         self.towards = towards
@@ -245,6 +260,11 @@ public struct HsuehshanAdvice: Codable {
 
 // MARK: - 雷達全域狀態快照
 public struct RadarSnapshot {
+    public var hasMeasuredSpeed: Bool = false
+
+    public var displayedSpeedKmh: Int? {
+        isSimulating || hasMeasuredSpeed ? speedKmh : nil
+    }
     public var lat: Double = 24.1605
     public var lng: Double = 120.6311
     public var speedKmh: Int = 0
@@ -272,6 +292,7 @@ public struct RadarSnapshot {
         lat: Double = 24.1605,
         lng: Double = 120.6311,
         speedKmh: Int = 0,
+        hasMeasuredSpeed: Bool = false,
         bearingDeg: Double = 0.0,
         bearingLabel: String = "北",
         isDrivingActive: Bool = false,
@@ -295,6 +316,7 @@ public struct RadarSnapshot {
         self.lat = lat
         self.lng = lng
         self.speedKmh = speedKmh
+        self.hasMeasuredSpeed = hasMeasuredSpeed
         self.bearingDeg = bearingDeg
         self.bearingLabel = bearingLabel
         self.isDrivingActive = isDrivingActive

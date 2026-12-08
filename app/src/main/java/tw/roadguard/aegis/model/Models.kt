@@ -10,6 +10,28 @@ enum class CameraType(val label: String) {
     CUSTOM("自訂測速黑點")
 }
 
+enum class VoiceAlertMode(val label: String) {
+    CONCISE("精簡"),
+    FULL("完整"),
+    BEEP_ONLY("僅提示音")
+}
+
+enum class RoadLevel {
+    ELEVATED,
+    GROUND,
+    TUNNEL,
+    UNKNOWN;
+
+    companion object {
+        fun fromString(raw: String?): RoadLevel = when (raw?.trim()?.lowercase()) {
+            "elevated" -> ELEVATED
+            "ground" -> GROUND
+            "tunnel" -> TUNNEL
+            else -> UNKNOWN
+        }
+    }
+}
+
 data class SpeedCamera(
     val id: String,
     val city: String,
@@ -21,7 +43,8 @@ data class SpeedCamera(
     val directText: String,
     val speedLimit: Int,
     val type: CameraType,
-    val isCustom: Boolean = false
+    val isCustom: Boolean = false,
+    val roadLevel: RoadLevel = RoadLevel.UNKNOWN
 )
 
 enum class EventSeverity(val label: String, val priority: Int, val colorHex: String) {
@@ -62,11 +85,28 @@ data class ScoredCamera(
     val relativeAngleDeg: Double
 )
 
+/**
+ * TASK-MULTI-01 / MULTI-02：測速警示群組（同方向且相距 <= 60m 之點位合併為一組）。
+ */
+data class CameraAlertGroup(
+    val primaryCamera: SpeedCamera,
+    val memberIds: List<String>,
+    val distanceMeters: Double,
+    val relativeAngleDeg: Double,
+    val speedLimit: Int,
+    val typeLabel: String
+) {
+    fun toScoredCamera(): ScoredCamera =
+        ScoredCamera(primaryCamera.copy(speedLimit = speedLimit), distanceMeters, relativeAngleDeg)
+}
+
 data class ScoredRoadEvent(
     val event: RoadEvent,
     val distanceMeters: Double,
     val relativeAngleDeg: Double
 )
+
+enum class TunnelObservationStatus { VALID, STALE, UNAVAILABLE }
 
 data class HsuehshanAdvice(
     val direction: String = "S", // "S" (南下往宜蘭) or "N" (北上往台北)
@@ -85,9 +125,12 @@ data class HsuehshanAdvice(
     val tunnelTravelMin: Double? = null,
     val alertEvent: String? = null,
     val isApproachingEntrance: Boolean = false,
-    val dataTime: String = "--:--"
+    val dataTime: String = "--:--",
+    val observationStatus: TunnelObservationStatus = TunnelObservationStatus.UNAVAILABLE
 ) {
-    val hasLaneRecommendation: Boolean get() = recommendedLane == "inner" || recommendedLane == "outer"
+    val hasLaneRecommendation: Boolean get() = observationStatus == TunnelObservationStatus.VALID &&
+        (recommendedLane == "inner" || recommendedLane == "outer")
+    val unavailableMessage: String get() = if (observationStatus == TunnelObservationStatus.STALE) "即時資料已過期" else "暫無即時資料"
 }
 
 data class RadarSnapshot(
@@ -100,6 +143,7 @@ data class RadarSnapshot(
     val isSimulating: Boolean = false,
     val simRouteName: String = "",
     val nearestCamera: ScoredCamera? = null,
+    val alertCameras: List<CameraAlertGroup> = emptyList(),
     val isOverspeed: Boolean = false,
     val inIntervalZone: Boolean = false,
     val intervalAvgSpeedKmh: Int = 0,
@@ -115,8 +159,15 @@ data class RadarSnapshot(
     val tunnelLaneAdvice: HsuehshanAdvice? = null,
     val isDeadReckoning: Boolean = false,
     val intervalProgressFraction: Float = 0f,
-    val intervalSpeedLimit: Int = 0
-)
+    val intervalSpeedLimit: Int = 0,
+    val hasLocationFix: Boolean = false,
+    val hasMeasuredSpeed: Boolean = false,
+    val osmRoadSpeedLimitKmh: Int? = null,
+    val currentRoadLevel: RoadLevel = RoadLevel.UNKNOWN
+) {
+    val displayedSpeedKmh: Int?
+        get() = speedKmh.takeIf { isSimulating || isDeadReckoning || (hasLocationFix && hasMeasuredSpeed) }
+}
 
 object GeoUtils {
     private const val EARTH_RADIUS_M = 6371000.0

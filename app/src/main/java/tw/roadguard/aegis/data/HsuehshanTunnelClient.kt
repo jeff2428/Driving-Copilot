@@ -3,10 +3,12 @@ package tw.roadguard.aegis.data
 import android.util.Log
 import org.json.JSONObject
 import tw.roadguard.aegis.model.HsuehshanAdvice
+import tw.roadguard.aegis.model.TunnelObservationStatus
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.OffsetDateTime
 import java.util.concurrent.Executors
 
 /**
@@ -17,6 +19,7 @@ object HsuehshanTunnelClient {
 
     private const val TAG = "HsuehshanClient"
     private const val API_URL = "https://hsuehshan-tunnel.pages.dev/api/tunnel"
+    private const val MAX_OBSERVATION_AGE_MS = 300_000L
     private const val CACHE_DURATION_MS = 25_000L // 快取 25 秒
 
     @Volatile
@@ -25,23 +28,26 @@ object HsuehshanTunnelClient {
     private var lastFetchTimestamp: Long = 0L
     @Volatile
     private var isFetching: Boolean = false
+    private var lastAttemptElapsed: Long? = null
 
     private val executor = Executors.newSingleThreadExecutor()
 
     /**
      * 非同步在背景預熱或重新拉取最新雪隧數據
      */
+    @Synchronized
     fun refreshAsync(force: Boolean = false, onComplete: ((Boolean) -> Unit)? = null) {
-        val now = System.currentTimeMillis()
+        val now = android.os.SystemClock.elapsedRealtime()
         if (!force && cachedReport != null && (now - lastFetchTimestamp < CACHE_DURATION_MS)) {
             onComplete?.invoke(true)
             return
         }
-        if (isFetching) {
+        if (isFetching || (!force && lastAttemptElapsed?.let { now - it < 5_000 } == true)) {
             onComplete?.invoke(false)
             return
         }
         isFetching = true
+        lastAttemptElapsed = now
 
         executor.execute {
             val ok = fetchSync()
@@ -66,7 +72,7 @@ object HsuehshanTunnelClient {
                 val text = conn.inputStream.bufferedReader().use(BufferedReader::readText)
                 val json = JSONObject(text)
                 cachedReport = json
-                lastFetchTimestamp = System.currentTimeMillis()
+                lastFetchTimestamp = android.os.SystemClock.elapsedRealtime()
                 Log.d(TAG, "成功取得雪隧即時車道資料: ${json.optString("updateTime")}")
                 true
             } else {
@@ -94,17 +100,24 @@ object HsuehshanTunnelClient {
         val towards = if (dirKey == "N") "往台北" else "往宜蘭"
 
         // 若資料過期，背景非同步更新
-        if (System.currentTimeMillis() - lastFetchTimestamp > CACHE_DURATION_MS) {
+        if (android.os.SystemClock.elapsedRealtime() - lastFetchTimestamp >= CACHE_DURATION_MS) {
             refreshAsync()
         }
 
         val root = cachedReport
-        if (root == null || System.currentTimeMillis() - lastFetchTimestamp > CACHE_DURATION_MS) {
-            return fallbackAdvice(dirKey, dirLabel, towards, distanceMeters, isApproaching)
+        if (root == null || android.os.SystemClock.elapsedRealtime() - lastFetchTimestamp >= CACHE_DURATION_MS) {
+            return fallbackAdvice(dirKey, dirLabel, towards, distanceMeters, isApproaching,
+                if (root == null) TunnelObservationStatus.UNAVAILABLE else TunnelObservationStatus.STALE)
         }
 
         try {
             val dirObj = root.optJSONObject(dirKey) ?: return fallbackAdvice(dirKey, dirLabel, towards, distanceMeters, isApproaching)
+            val observationTime = runCatching {
+                OffsetDateTime.parse(dirObj.getString("dataTime")).toInstant().toEpochMilli()
+            }.getOrNull() ?: return fallbackAdvice(dirKey, dirLabel, towards, distanceMeters, isApproaching)
+            if (System.currentTimeMillis() - observationTime !in 0..MAX_OBSERVATION_AGE_MS) {
+                return fallbackAdvice(dirKey, dirLabel, towards, distanceMeters, isApproaching, TunnelObservationStatus.STALE)
+            }
             val recObj = dirObj.optJSONObject("recommend")
             val innerObj = dirObj.optJSONObject("inner")
             val outerObj = dirObj.optJSONObject("outer")
@@ -122,15 +135,15 @@ object HsuehshanTunnelClient {
                 reason = "時速快 $diffKmh 公里"
             }
 
-            val innerSpeed = if (innerObj != null && !innerObj.isNull("avgSpeed")) innerObj.optInt("avgSpeed") else null
-            val outerSpeed = if (outerObj != null && !outerObj.isNull("avgSpeed")) outerObj.optInt("avgSpeed") else null
+            val innerSpeed = if (innerObj != null && !innerObj.isNull("avgSpeed")) innerObj.optInt("avgSpeed", -1).takeIf { it >= 0 } else null
+            val outerSpeed = if (outerObj != null && !outerObj.isNull("avgSpeed")) outerObj.optInt("avgSpeed", -1).takeIf { it >= 0 } else null
 
             if (innerSpeed == null || outerSpeed == null) {
                 return fallbackAdvice(dirKey, dirLabel, towards, distanceMeters, isApproaching)
             }
 
-            val innerMin = if (innerObj != null && !innerObj.isNull("travelMin")) innerObj.optDouble("travelMin") else null
-            val outerMin = if (outerObj != null && !outerObj.isNull("travelMin")) outerObj.optDouble("travelMin") else null
+            val innerMin = if (innerObj != null && !innerObj.isNull("travelMin")) innerObj.optDouble("travelMin").takeIf { it.isFinite() && it > 0 } else null
+            val outerMin = if (outerObj != null && !outerObj.isNull("travelMin")) outerObj.optDouble("travelMin").takeIf { it.isFinite() && it > 0 } else null
 
             val chosenMin = if (recLane == "inner") innerMin else outerMin
             val travelMin = chosenMin
@@ -172,7 +185,8 @@ object HsuehshanTunnelClient {
                 tunnelTravelMin = travelMin,
                 alertEvent = alertEvent,
                 isApproachingEntrance = isApproaching,
-                dataTime = dataTime
+                dataTime = dataTime,
+                observationStatus = TunnelObservationStatus.VALID
             )
         } catch (e: Exception) {
             e.printStackTrace()
@@ -185,7 +199,8 @@ object HsuehshanTunnelClient {
         dirLabel: String,
         towards: String,
         distanceMeters: Double,
-        isApproaching: Boolean = distanceMeters in 350.0..2500.0
+        isApproaching: Boolean,
+        status: TunnelObservationStatus = TunnelObservationStatus.UNAVAILABLE
     ): HsuehshanAdvice {
         return HsuehshanAdvice(
             direction = dirKey,
@@ -193,7 +208,7 @@ object HsuehshanTunnelClient {
             towards = towards,
             distanceToEntranceMeters = distanceMeters,
             isApproachingEntrance = isApproaching,
-            dataTime = "--:--"
+            observationStatus = status
         )
     }
 }

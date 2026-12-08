@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CryptoKit
 
 /// 臺灣全區開放資料庫（測速照相、警廣即時路況、雲端同步與自訂點位）
 public final class OpenDataRepository: ObservableObject {
@@ -15,8 +16,10 @@ public final class OpenDataRepository: ObservableObject {
     private let defaultRepo = "jeff2428/Driving-Copilot"
     private let userDefaults = UserDefaults.standard
 
-    @Published public var cameras: [SpeedCamera] = []
-    @Published public var roadEvents: [RoadEvent] = []
+    private(set) var cameraRevision = 0
+    private(set) var eventRevision = 0
+    @Published public var cameras: [SpeedCamera] = [] { didSet { cameraRevision += 1 } }
+    @Published public var roadEvents: [RoadEvent] = [] { didSet { eventRevision += 1 } }
     @Published public var customCameras: [SpeedCamera] = []
     @Published public var customRoadEvents: [RoadEvent] = []
 
@@ -46,153 +49,125 @@ public final class OpenDataRepository: ObservableObject {
         initializeFromLocalAssets()
     }
 
-    /// 初始化載入本機內建或快取的資料
+    private struct DataBatch: Codable {
+        let version: String
+        let cameraDate: String
+        let eventsDate: String
+        let channel: String
+        let csv: String
+        let events: String
+    }
+
+    private var batch: DataBatch?
+    private var batchURL: URL { documentsDirectory.appendingPathComponent("road_data_batch.json") }
+    private var isSyncing = false
+
     public func initializeFromLocalAssets() {
-        loadManifestVersion()
-        loadCamerasFromAssetOrCache()
-        loadRoadEventsFromAssetOrCache()
-    }
-
-    private func loadManifestVersion() {
-        let cacheManifestUrl = documentsDirectory.appendingPathComponent(cacheManifestFilename)
-        let data: Data?
-        if FileManager.default.fileExists(atPath: cacheManifestUrl.path),
-           let cachedData = try? Data(contentsOf: cacheManifestUrl) {
-            data = cachedData
-        } else if let bundleUrl = Bundle.main.url(forResource: "cloud_manifest", withExtension: "json"),
-                  let bundleData = try? Data(contentsOf: bundleUrl) {
-            data = bundleData
-        } else {
-            data = nil
-        }
-
-        if let data = data,
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if let ver = obj["version"] as? String, !ver.isEmpty {
-                self.dataVersionStr = ver
-            }
-            if let updated = obj["updatedAt"] as? String, !updated.isEmpty {
-                self.lastCameraSyncDateStr = updated
-            }
+        if let data = try? Data(contentsOf: batchURL),
+           let saved = try? JSONDecoder().decode(DataBatch.self, from: data),
+           (try? install(saved, persist: false)) != nil { return }
+        if let legacy = localBatch(legacy: true),
+           (try? install(legacy, persist: false)) != nil { return }
+        if let seed = localBatch(legacy: false) {
+            try? install(seed, persist: false)
         }
     }
 
-    private func loadCamerasFromAssetOrCache() {
-        let cacheUrl = documentsDirectory.appendingPathComponent(cacheCamerasFilename)
-        var lines: [String] = []
-
-        if FileManager.default.fileExists(atPath: cacheUrl.path),
-           let content = try? String(contentsOf: cacheUrl, encoding: .utf8),
-           content.count > 10_000 {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy/MM/dd HH:mm"
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: cacheUrl.path),
-               let modDate = attrs[.modificationDate] as? Date {
-                self.lastCameraSyncDateStr = formatter.string(from: modDate)
-            }
-            lines = content.components(separatedBy: .newlines)
-        } else if let bundleUrl = Bundle.main.url(forResource: "taiwan_cameras_seed", withExtension: "csv"),
-                  let content = try? String(contentsOf: bundleUrl, encoding: .utf8) {
-            lines = content.components(separatedBy: .newlines)
+    private func localBatch(legacy: Bool) -> DataBatch? {
+        func read(_ cache: String, _ asset: String, _ ext: String) -> String? {
+            let url = legacy
+                ? documentsDirectory.appendingPathComponent(cache)
+                : Bundle.main.url(forResource: asset, withExtension: ext)
+            guard let url else { return nil }
+            return try? String(contentsOf: url, encoding: .utf8)
         }
-
-        let parsed = parseCamerasCsv(lines: lines)
-        if !parsed.isEmpty {
-            DispatchQueue.main.async {
-                self.cameras = parsed + self.customCameras
-            }
-        }
+        guard let manifest = read(cacheManifestFilename, "cloud_manifest", "json"),
+              let csv = read(cacheCamerasFilename, "taiwan_cameras_seed", "csv"),
+              let events = read(cacheRoadEventsFilename, "taiwan_road_events_seed", "json") else { return nil }
+        return verifiedBatch(manifest, csv, events, channel: legacy ? "離線快取" : "內建圖資",
+                             normalizeCheckout: !legacy)
     }
 
-    private func loadRoadEventsFromAssetOrCache() {
-        let cacheUrl = documentsDirectory.appendingPathComponent(cacheRoadEventsFilename)
-        var jsonStr: String = ""
-
-        if FileManager.default.fileExists(atPath: cacheUrl.path),
-           let content = try? String(contentsOf: cacheUrl, encoding: .utf8),
-           content.count > 1_000 {
-            jsonStr = content
-        } else if let bundleUrl = Bundle.main.url(forResource: "taiwan_road_events_seed", withExtension: "json"),
-                  let content = try? String(contentsOf: bundleUrl, encoding: .utf8) {
-            jsonStr = content
+    private func verifiedBatch(_ manifest: String, _ csv: String, _ events: String,
+                               channel: String, normalizeCheckout: Bool = false) -> DataBatch? {
+        guard let meta = try? JSONSerialization.jsonObject(with: Data(manifest.utf8)) as? [String: Any],
+              let version = meta["version"] as? String, !version.isEmpty else { return nil }
+        func matches(_ key: String, _ text: String) -> Bool {
+            let digest = SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+            return digest == (meta[key] as? String)?.lowercased()
         }
-
-        let parsed = parsePbsRoadEventsJson(jsonStr: jsonStr)
-        if !parsed.isEmpty {
-            DispatchQueue.main.async {
-                self.roadEvents = self.customRoadEvents + parsed
-                let formatter = DateFormatter()
-                formatter.dateFormat = "HH:mm:ss"
-                self.lastSyncTimeStr = formatter.string(from: Date())
-            }
-        }
+        let camerasText = normalizeCheckout ? csv.replacingOccurrences(of: "\r\n", with: "\n") : csv
+        let eventsText = normalizeCheckout ? events.replacingOccurrences(of: "\r\n", with: "\n") : events
+        guard matches("sha256Cameras", camerasText), matches("sha256Events", eventsText) else { return nil }
+        let date = meta["updatedAt"] as? String ?? "未知"
+        return DataBatch(version: version, cameraDate: meta["camerasFetchedAt"] as? String ?? date,
+                         eventsDate: meta["eventsFetchedAt"] as? String ?? date, channel: channel,
+                         csv: camerasText, events: eventsText)
     }
 
-    /// 雙通道雲端自動同步
-    public func syncAllCloudData(forceCameras: Bool = true) async -> (Bool, String) {
+    private func install(_ next: DataBatch, persist: Bool) throws {
+        let parsedCameras = parseCamerasCsv(lines: next.csv.components(separatedBy: .newlines))
+        guard parsedCameras.count > 500, let start = next.events.firstIndex(of: "{"),
+              let root = try JSONSerialization.jsonObject(with: Data(next.events[start...].utf8)) as? [String: Any],
+              root["result"] is [[String: Any]] else { throw CocoaError(.fileReadCorruptFile) }
+        let parsedEvents = parsePbsRoadEventsJson(jsonStr: next.events)
+        if persist {
+            try JSONEncoder().encode(next).write(to: batchURL, options: .atomic)
+        }
+        batch = next
+        dataVersionStr = next.version
+        lastCameraSyncDateStr = next.cameraDate
+        lastSyncTimeStr = next.eventsDate
+        lastSyncChannelStr = next.channel
+        cameras = parsedCameras + customCameras
+        roadEvents = customRoadEvents + parsedEvents
+    }
+
+    @MainActor public func syncAllCloudData(forceCameras: Bool = true) async -> (Bool, String) {
+        guard !isSyncing else { return (false, "圖資同步中") }
+        isSyncing = true
+        defer { isSyncing = false }
         let slug = githubRepoSlug.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "https://github.com/", with: "")
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
 
-        if slug.contains("/") {
-            let cdnCandidates = [
+        if slug.range(of: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", options: .regularExpression) != nil {
+            let candidates = [
                 "https://cdn.jsdelivr.net/gh/\(slug)@main/cloud_data",
                 "https://raw.githubusercontent.com/\(slug)/main/cloud_data"
             ]
-
-            for base in cdnCandidates {
-                if let manifestText = await fetchUrlText("\(base)/manifest.json", timeout: 10.0),
-                   let manifestData = manifestText.data(using: .utf8),
-                   let manifest = try? JSONSerialization.jsonObject(with: manifestData) as? [String: Any],
-                   let csvText = await fetchUrlText("\(base)/taiwan_cameras_latest.csv", timeout: 15.0),
-                   let evText = await fetchUrlText("\(base)/taiwan_road_events_latest.json", timeout: 15.0) {
-
-                    let parsedCams = parseCamerasCsv(lines: csvText.components(separatedBy: .newlines))
-                    let parsedEvs = parsePbsRoadEventsJson(jsonStr: evText)
-
-                    if parsedCams.count > 500 && !parsedEvs.isEmpty {
-                        let manifestUrl = documentsDirectory.appendingPathComponent(cacheManifestFilename)
-                        let camUrl = documentsDirectory.appendingPathComponent(cacheCamerasFilename)
-                        let evUrl = documentsDirectory.appendingPathComponent(cacheRoadEventsFilename)
-
-                        try? manifestText.write(to: manifestUrl, atomically: true, encoding: .utf8)
-                        try? csvText.write(to: camUrl, atomically: true, encoding: .utf8)
-                        try? evText.write(to: evUrl, atomically: true, encoding: .utf8)
-
-                        let remoteVer = (manifest["version"] as? String) ?? ""
-                        let now = Date()
-                        let timeFormatter = DateFormatter()
-                        timeFormatter.dateFormat = "HH:mm:ss"
-
-                        await MainActor.run {
-                            self.dataVersionStr = remoteVer.isEmpty ? "最新雲端" : remoteVer
-                            self.lastCameraSyncDateStr = (manifest["updatedAt"] as? String) ?? self.dataVersionStr
-                            self.lastSyncTimeStr = timeFormatter.string(from: now)
-                            self.lastSyncChannelStr = "GitHub Actions CDN (\(slug))"
-                            self.cameras = parsedCams + self.customCameras
-                            self.roadEvents = self.customRoadEvents + parsedEvs
-                        }
-                        return (true, "已從 GitHub 雲端同步 v\(self.dataVersionStr)（測速 \(parsedCams.count) 支・路況 \(parsedEvs.count) 筆）")
-                    }
+            for base in candidates {
+                if let manifest = await fetchUrlText("\(base)/manifest.json", timeout: 10),
+                   let csv = await fetchUrlText("\(base)/taiwan_cameras_latest.csv", timeout: 15),
+                   let events = await fetchUrlText("\(base)/taiwan_road_events_latest.json", timeout: 15),
+                   let next = verifiedBatch(manifest, csv, events, channel: "GitHub CDN (\(slug))"),
+                   (try? install(next, persist: true)) != nil {
+                    return (true, "已同步圖資 v\(dataVersionStr)・路況來源 \(lastSyncTimeStr)")
                 }
             }
         }
 
-        // 通道 B：直連警政署與警廣 Open Data
-        let evOk = await refreshLiveRoadEventsAsync()
-        let camOk = forceCameras ? await refreshLiveCamerasAsync() : true
-        if evOk || camOk {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy.MM.dd.HHmm"
-            let nowStr = formatter.string(from: Date())
-            await MainActor.run {
-                self.dataVersionStr = nowStr
-                self.lastSyncChannelStr = "內政部警政署＋警廣 OpenData 直連"
-            }
-            return (true, "已同步最新圖資 v\(nowStr)（測速 \(cameras.count) 支・路況 \(roadEvents.count) 筆）")
+        let csv: String?
+        if forceCameras || batch == nil {
+            csv = await fetchUrlText(npaCamerasCsvUrl, timeout: 15)
+        } else {
+            csv = batch?.csv
         }
-
-        return (false, "目前使用離線快取圖資 v\(dataVersionStr)（測速 \(cameras.count) 支・路況 \(roadEvents.count) 筆）")
+        if let csv, let events = await fetchUrlText(pbsOpenDataUrl, timeout: 12) {
+            let now = Date()
+            let formatter = DateFormatter()
+            formatter.timeZone = TimeZone(identifier: "Asia/Taipei")
+            formatter.dateFormat = "yyyy/MM/dd HH:mm"
+            let stamp = formatter.string(from: now)
+            let version = stamp.replacingOccurrences(of: "/", with: ".")
+                .replacingOccurrences(of: " ", with: ".").replacingOccurrences(of: ":", with: "")
+            let next = DataBatch(version: version, cameraDate: forceCameras ? stamp : batch?.cameraDate ?? stamp,
+                                 eventsDate: stamp, channel: "警政署與警廣直連", csv: csv, events: events)
+            if (try? install(next, persist: true)) != nil {
+                return (true, "已同步圖資 v\(dataVersionStr)")
+            }
+        }
+        return (false, "更新失敗，沿用圖資 v\(dataVersionStr)")
     }
 
     private func fetchUrlText(_ urlStr: String, timeout: TimeInterval) async -> String? {
@@ -210,45 +185,6 @@ public final class OpenDataRepository: ObservableObject {
         } catch {
             return nil
         }
-    }
-
-    public func refreshLiveRoadEventsAsync() async -> Bool {
-        guard let jsonText = await fetchUrlText(pbsOpenDataUrl, timeout: 12.0) else { return false }
-        if jsonText.contains("\"result\"") {
-            let cacheUrl = documentsDirectory.appendingPathComponent(cacheRoadEventsFilename)
-            try? jsonText.write(to: cacheUrl, atomically: true, encoding: .utf8)
-            let parsed = parsePbsRoadEventsJson(jsonStr: jsonText)
-            if !parsed.isEmpty {
-                let formatter = DateFormatter()
-                formatter.dateFormat = "HH:mm:ss"
-                let timeStr = formatter.string(from: Date())
-                await MainActor.run {
-                    self.roadEvents = self.customRoadEvents + parsed
-                    self.lastSyncTimeStr = timeStr
-                }
-                return true
-            }
-        }
-        return false
-    }
-
-    public func refreshLiveCamerasAsync() async -> Bool {
-        guard let csvText = await fetchUrlText(npaCamerasCsvUrl, timeout: 15.0) else { return false }
-        let lines = csvText.components(separatedBy: .newlines)
-        let parsed = parseCamerasCsv(lines: lines)
-        if parsed.count > 500 {
-            let cacheUrl = documentsDirectory.appendingPathComponent(cacheCamerasFilename)
-            try? csvText.write(to: cacheUrl, atomically: true, encoding: .utf8)
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyy/MM/dd HH:mm"
-            let timeStr = formatter.string(from: Date())
-            await MainActor.run {
-                self.lastCameraSyncDateStr = timeStr
-                self.cameras = parsed + self.customCameras
-            }
-            return true
-        }
-        return false
     }
 
     public func parseCamerasCsv(lines: [String]) -> [SpeedCamera] {

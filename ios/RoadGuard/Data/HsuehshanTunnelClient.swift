@@ -6,12 +6,14 @@ public final class HsuehshanTunnelClient: @unchecked Sendable {
     public static let shared = HsuehshanTunnelClient()
 
     private let apiUrl = URL(string: "https://hsuehshan-tunnel.pages.dev/api/tunnel")!
+    private let maxObservationAge: TimeInterval = 300
     private let cacheDuration: TimeInterval = 25.0 // 快取 25 秒
     private let syncQueue = DispatchQueue(label: "tw.roadguard.hsuehshan.sync")
 
     private var cachedReport: [String: Any]?
-    private var lastFetchTimestamp: Date = .distantPast
+    private var lastFetchTimestamp: TimeInterval = -.infinity
     private var isFetching: Bool = false
+    private var lastAttempt: TimeInterval = -.infinity
 
     private init() {}
 
@@ -19,21 +21,22 @@ public final class HsuehshanTunnelClient: @unchecked Sendable {
     public func refreshAsync(force: Bool = false, completion: ((Bool) -> Void)? = nil) {
         var shouldFetch = false
         syncQueue.sync {
-            let now = Date()
-            if !force && cachedReport != nil && (now.timeIntervalSince(lastFetchTimestamp) < cacheDuration) {
+            let now = ProcessInfo.processInfo.systemUptime
+            if !force && cachedReport != nil && (now - lastFetchTimestamp < cacheDuration) {
                 shouldFetch = false
                 return
             }
-            if isFetching {
+            if isFetching || (!force && now - lastAttempt < 5) {
                 shouldFetch = false
                 return
             }
             isFetching = true
+            lastAttempt = now
             shouldFetch = true
         }
 
         guard shouldFetch else {
-            completion?(cachedReport != nil)
+            completion?(syncQueue.sync { cachedReport != nil })
             return
         }
 
@@ -61,7 +64,7 @@ public final class HsuehshanTunnelClient: @unchecked Sendable {
             if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 syncQueue.sync {
                     self.cachedReport = json
-                    self.lastFetchTimestamp = Date()
+                    self.lastFetchTimestamp = ProcessInfo.processInfo.systemUptime
                 }
                 return true
             }
@@ -77,35 +80,48 @@ public final class HsuehshanTunnelClient: @unchecked Sendable {
         distanceMeters: Double,
         isApproaching: Bool = false
     ) -> HsuehshanAdvice {
-        let dirKey = direction.uppercased() == "N" ? "N" : "S"
-        let dirLabel = dirKey == "N" ? "北上 (往台北)" : "南下 (往宜蘭)"
-        let towards = dirKey == "N" ? "往台北" : "往宜蘭"
-
-        var root: [String: Any]?
-        var shouldRefresh = false
-
-        syncQueue.sync {
-            shouldRefresh = Date().timeIntervalSince(lastFetchTimestamp) > cacheDuration
-            root = cachedReport
+        let (root, shouldRefresh) = syncQueue.sync {
+            (cachedReport, ProcessInfo.processInfo.systemUptime - lastFetchTimestamp >= cacheDuration)
         }
 
         if shouldRefresh {
             refreshAsync()
         }
 
-        guard let root = root else {
-            return fallbackAdvice(dirKey: dirKey, dirLabel: dirLabel, towards: towards, distanceMeters: distanceMeters, isApproaching: isApproaching)
+        return makeAdvice(direction: direction, distanceMeters: distanceMeters, isApproaching: isApproaching,
+                          report: root, cacheExpired: shouldRefresh, now: Date())
+    }
+
+    func makeAdvice(direction: String, distanceMeters: Double, isApproaching: Bool,
+                    report: [String: Any]?, cacheExpired: Bool, now: Date) -> HsuehshanAdvice {
+        let dirKey = direction.uppercased() == "N" ? "N" : "S"
+        let dirLabel = dirKey == "N" ? "北上 (往台北)" : "南下 (往宜蘭)"
+        let towards = dirKey == "N" ? "往台北" : "往宜蘭"
+        guard let root = report, !cacheExpired else {
+            return fallbackAdvice(dirKey: dirKey, dirLabel: dirLabel, towards: towards, distanceMeters: distanceMeters, isApproaching: isApproaching, status: report == nil ? .unavailable : .stale)
         }
 
         guard let dirObj = root[dirKey] as? [String: Any] else {
             return fallbackAdvice(dirKey: dirKey, dirLabel: dirLabel, towards: towards, distanceMeters: distanceMeters, isApproaching: isApproaching)
         }
 
+        guard let observedAt = dirObj["dataTime"] as? String,
+              let observedDate = ISO8601DateFormatter().date(from: observedAt) else {
+            return fallbackAdvice(dirKey: dirKey, dirLabel: dirLabel, towards: towards, distanceMeters: distanceMeters, isApproaching: isApproaching)
+        }
+        guard (0...maxObservationAge).contains(now.timeIntervalSince(observedDate)) else {
+            return fallbackAdvice(dirKey: dirKey, dirLabel: dirLabel, towards: towards, distanceMeters: distanceMeters, isApproaching: isApproaching, status: .stale)
+        }
         let recObj = dirObj["recommend"] as? [String: Any]
         let innerObj = dirObj["inner"] as? [String: Any]
         let outerObj = dirObj["outer"] as? [String: Any]
 
-        let recLane = (recObj?["lane"] as? String) ?? "outer"
+        guard let recLane = recObj?["lane"] as? String,
+              recLane == "inner" || recLane == "outer",
+              let innerSpeed = innerObj?["avgSpeed"] as? Int, innerSpeed >= 0,
+              let outerSpeed = outerObj?["avgSpeed"] as? Int, outerSpeed >= 0 else {
+            return fallbackAdvice(dirKey: dirKey, dirLabel: dirLabel, towards: towards, distanceMeters: distanceMeters, isApproaching: isApproaching)
+        }
         let recName = recLane == "inner" ? "內側車道" : "外側車道"
         let recSide = recLane == "inner" ? "左線" : "右線"
         var reason = (recObj?["reason"] as? String) ?? "行車較順暢"
@@ -115,14 +131,10 @@ public final class HsuehshanTunnelClient: @unchecked Sendable {
             reason = "時速快 \(diffKmh) 公里"
         }
 
-        let innerSpeed = innerObj?["avgSpeed"] as? Int
-        let outerSpeed = outerObj?["avgSpeed"] as? Int
+        let innerMin = positiveMinutes(innerObj?["travelMin"])
+        let outerMin = positiveMinutes(outerObj?["travelMin"])
 
-        let innerMin = (innerObj?["travelMin"] as? NSNumber)?.doubleValue
-        let outerMin = (outerObj?["travelMin"] as? NSNumber)?.doubleValue
-
-        let chosenMin = recLane == "inner" ? innerMin : outerMin
-        let travelMin = chosenMin ?? 8.5
+        let travelMin = recLane == "inner" ? innerMin : outerMin
 
         // 檢查隧道內是否有嚴重事故路況
         var alertEvent: String? = nil
@@ -162,8 +174,15 @@ public final class HsuehshanTunnelClient: @unchecked Sendable {
             tunnelTravelMin: travelMin,
             alertEvent: alertEvent,
             isApproachingEntrance: isApproaching,
-            dataTime: dataTime
+            dataTime: dataTime,
+            observationStatus: .valid
         )
+    }
+
+    private func positiveMinutes(_ value: Any?) -> Double? {
+        guard let minutes = (value as? NSNumber)?.doubleValue,
+              minutes.isFinite, minutes > 0 else { return nil }
+        return minutes
     }
 
     private func fallbackAdvice(
@@ -171,26 +190,16 @@ public final class HsuehshanTunnelClient: @unchecked Sendable {
         dirLabel: String,
         towards: String,
         distanceMeters: Double,
-        isApproaching: Bool
+        isApproaching: Bool,
+        status: TunnelObservationStatus = .unavailable
     ) -> HsuehshanAdvice {
         return HsuehshanAdvice(
             direction: dirKey,
             directionLabel: dirLabel,
             towards: towards,
             distanceToEntranceMeters: distanceMeters,
-            recommendedLane: "outer",
-            recommendedLaneName: "外側車道",
-            recommendedLaneSide: "右線",
-            reason: "雙白線禁止變換車道，請依現場車流選定車道",
-            diffKmh: 0,
-            innerSpeedKmh: nil,
-            outerSpeedKmh: nil,
-            innerTravelMin: nil,
-            outerTravelMin: nil,
-            tunnelTravelMin: 8.5,
-            alertEvent: nil,
             isApproachingEntrance: isApproaching,
-            dataTime: "--:--"
+            observationStatus: status
         )
     }
 }

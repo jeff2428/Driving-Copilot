@@ -5,6 +5,14 @@ import org.junit.Test
 import tw.roadguard.aegis.model.*
 
 class FloatingOverlayStateTest {
+    @Test
+    fun locationWithoutSpeedIsDifferentFromMeasuredZero() {
+        val unknown = RadarSnapshot(hasLocationFix = true)
+        assertEquals("—", OverlayStateEvaluator.evaluate(unknown, null).speedText)
+        assertEquals("0", OverlayStateEvaluator.evaluate(unknown.copy(hasMeasuredSpeed = true), null).speedText)
+        assertEquals("74", OverlayStateEvaluator.evaluate(unknown.copy(isSimulating = true, speedKmh = 74), null).speedText)
+    }
+
     private fun testCamera(type: CameraType = CameraType.FIXED, limit: Int = 110) = SpeedCamera(
         id = "test-cam",
         city = "台中市",
@@ -40,6 +48,8 @@ class FloatingOverlayStateTest {
     fun cruisingWithNoCameraShowsCompactSpeedOnly() {
         val snap = RadarSnapshot(
             speedKmh = 65,
+            hasLocationFix = true,
+            hasMeasuredSpeed = true,
             nearestCamera = null,
             nearestRoadEvent = null,
             isOverspeed = false
@@ -59,6 +69,8 @@ class FloatingOverlayStateTest {
         val cam = testCamera(CameraType.FIXED, 110)
         val snap = RadarSnapshot(
             speedKmh = 105,
+            hasLocationFix = true,
+            hasMeasuredSpeed = true,
             nearestCamera = ScoredCamera(cam, 850.0, 0.0),
             isOverspeed = false
         )
@@ -86,6 +98,8 @@ class FloatingOverlayStateTest {
         )
         val snap = RadarSnapshot(
             speedKmh = 85,
+            hasLocationFix = true,
+            hasMeasuredSpeed = true,
             inIntervalZone = true,
             isOverspeed = false
         )
@@ -103,6 +117,8 @@ class FloatingOverlayStateTest {
         val event = testEvent(EventSeverity.CLOSURE, "國道一號")
         val snap = RadarSnapshot(
             speedKmh = 50,
+            hasLocationFix = true,
+            hasMeasuredSpeed = true,
             nearestCamera = null,
             nearestRoadEvent = ScoredRoadEvent(event, 600.0, 0.0),
             isOverspeed = false
@@ -122,6 +138,7 @@ class FloatingOverlayStateTest {
         val advice = HsuehshanAdvice(
             isApproachingEntrance = true,
             recommendedLane = "outer",
+            observationStatus = tw.roadguard.aegis.model.TunnelObservationStatus.VALID,
             recommendedLaneName = "外側車道",
             distanceToEntranceMeters = 800.0,
             innerSpeedKmh = 60,
@@ -143,6 +160,8 @@ class FloatingOverlayStateTest {
     fun overspeedWithoutCameraShowsOverspeedAlert() {
         val snap = RadarSnapshot(
             speedKmh = 125,
+            hasLocationFix = true,
+            hasMeasuredSpeed = true,
             nearestCamera = null,
             isOverspeed = true
         )
@@ -232,5 +251,51 @@ class FloatingOverlayStateTest {
         assertEquals(OverlayMode.ALERT, drConfig.mode)
         assertTrue(drConfig.isDeadReckoning)
         assertEquals(0.75f, drConfig.progressFraction, 0.01f)
+    }
+
+    @Test
+    fun policeSpotShowsPoliceSpotLabel() {
+        val cam = testCamera(CameraType.HOTSPOT, 110)
+        val snap = RadarSnapshot(speedKmh = 100, nearestCamera = ScoredCamera(cam, 700.0, 0.0), isOverspeed = false)
+        val config = OverlayStateEvaluator.evaluate(snap, null)
+        assertEquals("🚔 警察駐點", config.cameraTitleText)
+        val over = OverlayStateEvaluator.evaluate(snap.copy(speedKmh = 125, isOverspeed = true), null)
+        assertEquals("🚔 警察駐點 · 已超速", over.cameraTitleText)
+    }
+
+    @Test
+    fun dualCameraAlertsShowSecondaryRowAndHighlightLowerSpeedLimit() {
+        val camA = testCamera(CameraType.FIXED, 110).copy(id = "C-00000001")
+        val camB = testCamera(CameraType.HOTSPOT, 110).copy(id = "C-00000002")
+        val groupA = CameraAlertGroup(camA, listOf(camA.id), 400.0, 0.0, 110, "固定測速")
+        val groupBSameLimit = CameraAlertGroup(camB, listOf(camB.id), 700.0, 0.0, 110, "警察駐點")
+
+        // 1. 單支測速：不顯示第二列
+        val singleSnap = RadarSnapshot(
+            speedKmh = 105,
+            nearestCamera = groupA.toScoredCamera(),
+            alertCameras = listOf(groupA),
+            isOverspeed = false
+        )
+        val singleCfg = OverlayStateEvaluator.evaluate(singleSnap, null)
+        assertNull(singleCfg.secondaryCameraText)
+
+        // 2. 兩支測速（速限相同）：顯示第二列「接著 ▸ 🚔 警察駐點 700m・限 110」，一般顏色
+        val dualSameSnap = RadarSnapshot(
+            speedKmh = 105,
+            nearestCamera = groupA.toScoredCamera(),
+            alertCameras = listOf(groupA, groupBSameLimit),
+            isOverspeed = false
+        )
+        val dualSameCfg = OverlayStateEvaluator.evaluate(dualSameSnap, null)
+        assertEquals("接著 ▸ 🚔 警察駐點 700m・限 110", dualSameCfg.secondaryCameraText)
+        assertEquals("#CBD5E1", dualSameCfg.secondaryCameraColorHex)
+
+        // 3. 兩支測速且第二支速限較低（90 < 110）：第二列以警示色 #FBBF24 顯示
+        val groupBLowerLimit = groupBSameLimit.copy(speedLimit = 90)
+        val dualLowerSnap = dualSameSnap.copy(alertCameras = listOf(groupA, groupBLowerLimit))
+        val dualLowerCfg = OverlayStateEvaluator.evaluate(dualLowerSnap, null)
+        assertEquals("接著 ▸ 🚔 警察駐點 700m・限 90", dualLowerCfg.secondaryCameraText)
+        assertEquals("#FBBF24", dualLowerCfg.secondaryCameraColorHex)
     }
 }

@@ -30,9 +30,79 @@ class TaiwanOpenDataRepository(private val context: Context) {
         private const val KEY_AUTO_DAILY = "auto_daily_update"
         private const val KEY_GITHUB_REPO = "github_repo_slug"
         const val DEFAULT_REPO = "jeff2428/Driving-Copilot"
+
+        fun computeCameraKey(lat: Double, lng: Double, directText: String, speedLimit: Int): String {
+            val latStr = java.math.BigDecimal.valueOf(lat).setScale(5, java.math.RoundingMode.HALF_UP).toPlainString()
+            val lngStr = java.math.BigDecimal.valueOf(lng).setScale(5, java.math.RoundingMode.HALF_UP).toPlainString()
+            val payload = "$latStr|$lngStr|${directText.trim()}|$speedLimit"
+            val digest = java.security.MessageDigest.getInstance("SHA-1").digest(payload.toByteArray(Charsets.UTF_8))
+            val hex8 = digest.take(4).joinToString("") { "%02x".format(it) }
+            return "C-$hex8"
+        }
+
+        internal fun parseCamerasCsv(lines: List<String>): List<SpeedCamera> {
+            val result = ArrayList<SpeedCamera>(2000)
+            for (rawLine in lines) {
+                val line = rawLine.trim()
+                if (line.isEmpty()) continue
+                if (line.startsWith("\uFEFFCityName") || line.startsWith("CityName") || line.startsWith("設置縣市")) {
+                    continue
+                }
+                val cols = line.split(",")
+                if (cols.size < 9) continue
+                val city = cols[0].trim()
+                val region = cols[1].trim()
+                val address = cols[2].trim()
+                val dept = cols[3].trim()
+                val lng = cols[5].trim().toDoubleOrNull() ?: continue
+                val lat = cols[6].trim().toDoubleOrNull() ?: continue
+                if (lat !in 21.5..26.5 || lng !in 118.0..122.5) continue
+
+                val directText = cols[7].trim()
+                val limitStr = cols[8].trim().filter { it.isDigit() }
+                val speedLimit = limitStr.toIntOrNull()?.coerceIn(20, 120) ?: 60
+
+                val cameraType = when {
+                    address.contains("區間") || directText.contains("區間") -> CameraType.INTERVAL
+                    address.contains("科技執法") || directText.contains("科技執法") || address.contains("不停讓") -> CameraType.TECH
+                    address.contains("經常出沒") || directText.contains("經常出沒") ||
+                        address.contains("移動") || directText.contains("移動") ||
+                        address.contains("流動") || directText.contains("流動") ||
+                        address.contains("三腳架") || directText.contains("三腳架") ||
+                        address.contains("雷射") || directText.contains("雷射") -> CameraType.HOTSPOT
+                    else -> CameraType.FIXED
+                }
+
+                val explicitKey = if (cols.size >= 10) cols[9].trim() else ""
+                val cameraId = if (explicitKey.isNotEmpty()) {
+                    explicitKey
+                } else {
+                    computeCameraKey(lat, lng, directText, speedLimit)
+                }
+
+                result.add(
+                    SpeedCamera(
+                        id = cameraId,
+                        city = city,
+                        region = region,
+                        address = address,
+                        dept = dept,
+                        lat = lat,
+                        lng = lng,
+                        directText = directText,
+                        speedLimit = speedLimit,
+                        type = cameraType,
+                        roadLevel = tw.roadguard.aegis.service.CameraAlertPolicy.inferRoadLevel(address, directText, dept)
+                    )
+                )
+            }
+            return result
+        }
     }
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val approachPaths = ApproachPathRepository(context)
+    val osmTiles = OsmTileRepository(context)
 
     data class RoadData(
         val cameras: CopyOnWriteArrayList<SpeedCamera> = CopyOnWriteArrayList(),
@@ -79,6 +149,7 @@ class TaiwanOpenDataRepository(private val context: Context) {
 
     @Synchronized fun initializeFromLocalAssets() {
         loadCustomPoints()
+        approachPaths.initializeFromLocalAssets()
         fun load(raw: JSONObject): Boolean = try {
             installBatch(raw, persist = false)
             true
@@ -95,7 +166,9 @@ class TaiwanOpenDataRepository(private val context: Context) {
             try {
                 val manifest = JSONObject(legacyOrSeed(CACHE_MANIFEST_FILE, "cloud_manifest.json", useLegacy))
                 val batch = JSONObject().put("version", manifest.optString("version", dataVersionStr))
-                    .put("date", manifest.optString("updatedAt")).put("channel", "離線圖資")
+                    .put("date", manifest.optString("camerasFetchedAt", manifest.optString("updatedAt")))
+                    .put("eventDate", manifest.optString("eventsFetchedAt", manifest.optString("updatedAt")))
+                    .put("channel", if (useLegacy) "離線快取" else "內建圖資")
                     .put("csv", legacyOrSeed(CACHE_CAMERAS_FILE, "taiwan_cameras_seed.csv", useLegacy))
                     .put("events", legacyOrSeed(CACHE_ROAD_EVENTS_FILE, "taiwan_road_events_seed.json", useLegacy))
                 if (load(batch)) return
@@ -113,7 +186,7 @@ class TaiwanOpenDataRepository(private val context: Context) {
         require(version.isNotBlank())
         val parsedCameras = parseCamerasCsv(csv.lines())
         val parsedEvents = parsePbsRoadEventsJson(events)
-        require(parsedCameras.size > 500 && parsedEvents.isNotEmpty())
+        require(parsedCameras.size > 500)
         if (persist) {
             val stream = cache.startWrite()
             try {
@@ -135,7 +208,7 @@ class TaiwanOpenDataRepository(private val context: Context) {
         dataVersionStr = version
         lastCameraSyncDateStr = batch.optString("date", version)
         lastSyncChannelStr = batch.optString("channel")
-        lastSyncTimeStr = SimpleDateFormat("HH:mm:ss", Locale.TAIWAN).format(Date())
+        lastSyncTimeStr = batch.optString("eventDate", "來源時間未知")
     }
 
     @Synchronized fun syncAllCloudData(forceCameras: Boolean = true): Pair<Boolean, String> {
@@ -151,9 +224,13 @@ class TaiwanOpenDataRepository(private val context: Context) {
                         require(digest.joinToString("") { "%02x".format(it) }.equals(manifest.getString(name), true))
                     }
                     val batch = JSONObject().put("csv", csv).put("events", events)
-                        .put("version", manifest.getString("version")).put("date", manifest.getString("updatedAt"))
-                        .put("cameraTime", System.currentTimeMillis()).put("channel", "GitHub Actions CDN ($slug)")
+                        .put("version", manifest.getString("version"))
+                        .put("date", manifest.optString("camerasFetchedAt", manifest.getString("updatedAt")))
+                        .put("eventDate", manifest.optString("eventsFetchedAt", manifest.getString("updatedAt")))
+                        .put("cameraTime", if (manifest.optBoolean("camerasUpdated", true)) System.currentTimeMillis() else camerasUpdatedAt)
+                        .put("channel", "GitHub Actions CDN ($slug)")
                     installBatch(batch, persist = true)
+                    approachPaths.syncFromCloud(slug)
                     return true to "已同步圖資 v$dataVersionStr（測速 ${cameras.size} 支・路況 ${roadEvents.size} 筆）"
                 } catch (_: Exception) { /* 試下一個來源 */ }
             }
@@ -169,6 +246,8 @@ class TaiwanOpenDataRepository(private val context: Context) {
         val batch = JSONObject().put("csv", csv).put("events", events)
             .put("date", if (updateCameras) SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.TAIWAN).format(now) else lastCameraSyncDateStr)
             .put("cameraTime", if (updateCameras) now.time else camerasUpdatedAt)
+            .put("eventDate", SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.TAIWAN)
+                .apply { timeZone = TimeZone.getTimeZone("Asia/Taipei") }.format(now))
             .put("version", SimpleDateFormat("yyyy.MM.dd.HHmm", Locale.TAIWAN).format(now))
             .put("channel", "內政部警政署＋警廣 OpenData 直連")
         installBatch(batch, persist = true)
@@ -196,71 +275,18 @@ class TaiwanOpenDataRepository(private val context: Context) {
         }
     }
 
-    private fun parseCamerasCsv(lines: List<String>): List<SpeedCamera> {
-        val result = ArrayList<SpeedCamera>(2000)
-        var index = 0
-        for (rawLine in lines) {
-            val line = rawLine.trim()
-            if (line.isEmpty()) continue
-            if (line.startsWith("\uFEFFCityName") || line.startsWith("CityName") || line.startsWith("設置縣市")) {
-                continue
-            }
-            val cols = line.split(",")
-            if (cols.size < 9) continue
-            val city = cols[0].trim()
-            val region = cols[1].trim()
-            val address = cols[2].trim()
-            val dept = cols[3].trim()
-            val lng = cols[5].trim().toDoubleOrNull() ?: continue
-            val lat = cols[6].trim().toDoubleOrNull() ?: continue
-            if (lat !in 21.5..26.5 || lng !in 118.0..122.5) continue
-
-            val directText = cols[7].trim()
-            val limitStr = cols[8].trim().filter { it.isDigit() }
-            val speedLimit = limitStr.toIntOrNull()?.coerceIn(20, 120) ?: 60
-
-            val cameraType = when {
-                address.contains("區間") || directText.contains("區間") -> CameraType.INTERVAL
-                address.contains("科技執法") || directText.contains("科技執法") || address.contains("不停讓") -> CameraType.TECH
-                address.contains("經常出沒") || directText.contains("經常出沒") ||
-                    address.contains("移動") || directText.contains("移動") ||
-                    address.contains("流動") || directText.contains("流動") ||
-                    address.contains("三腳架") || directText.contains("三腳架") ||
-                    address.contains("雷射") || directText.contains("雷射") -> CameraType.HOTSPOT
-                else -> CameraType.FIXED
-            }
-
-            index++
-            result.add(
-                SpeedCamera(
-                    id = "NPA-$index",
-                    city = city,
-                    region = region,
-                    address = address,
-                    dept = dept,
-                    lat = lat,
-                    lng = lng,
-                    directText = directText,
-                    speedLimit = speedLimit,
-                    type = cameraType
-                )
-            )
-        }
-        return result
-    }
-
     private fun parsePbsRoadEventsJson(jsonStr: String): List<RoadEvent> {
         val list = ArrayList<RoadEvent>(1000)
         val startIdx = jsonStr.indexOf('{')
-        if (startIdx < 0) return list
+        require(startIdx >= 0) { "Missing road events JSON" }
         val root = JSONObject(jsonStr.substring(startIdx))
-        val arr = root.optJSONArray("result") ?: return list
+        val arr = root.getJSONArray("result")
 
         val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Taipei"))
         val currentHour = cal.get(Calendar.HOUR_OF_DAY)
 
         for (i in 0 until arr.length()) {
-            val item = arr.optJSONObject(i) ?: continue
+            val item = arr.getJSONObject(i)
             val uid = item.optString("UID", "PBS-$i")
             val roadType = item.optString("roadtype", "").trim()
             val areaNm = item.optString("areaNm", "").trim()

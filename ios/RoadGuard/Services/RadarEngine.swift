@@ -1,6 +1,53 @@
 import Foundation
 import Combine
 import CoreLocation
+import os
+
+/// 固定格網回傳原始陣列索引，維持同分候選的原始順序。
+struct SpatialGrid {
+    private struct Cell: Hashable { let row: Int; let column: Int }
+    private static let size = 0.05
+    private var cells: [Cell: [Int]] = [:]
+    private let count: Int
+
+    init<T>(_ entries: [T], coordinate: (T) -> (Double, Double)) {
+        count = entries.count
+        for (index, entry) in entries.enumerated() {
+            let (lat, lng) = coordinate(entry)
+            guard lat.isFinite, lng.isFinite else { continue }
+            cells[Self.cell(lat, lng), default: []].append(index)
+        }
+    }
+
+    private static func cell(_ lat: Double, _ lng: Double) -> Cell {
+        Cell(row: Int(floor(lat / size)), column: Int(floor(lng / size)))
+    }
+
+    func indices(lat: Double, lng: Double, latitudeSpan: Double, longitudeSpan: Double) -> [Int] {
+        guard lat.isFinite, lng.isFinite else { return [] }
+        guard longitudeSpan < 180, abs(lng) + longitudeSpan < 180 else { return Array(0..<count) }
+        let lower = Self.cell(lat - latitudeSpan, lng - longitudeSpan)
+        let upper = Self.cell(lat + latitudeSpan, lng + longitudeSpan)
+        var indices: [Int] = []
+        for row in lower.row...upper.row {
+            for column in lower.column...upper.column {
+                if let entries = cells[Cell(row: row, column: column)] { indices += entries }
+            }
+        }
+        return indices.sorted()
+    }
+}
+
+private func nearbyIndices<T>(_ entries: [T], revision: Int, grid: inout SpatialGrid?,
+                              indexedRevision: inout Int, lat: Double, lng: Double,
+                              latitudeSpan: Double, longitudeSpan: Double,
+                              coordinate: (T) -> (Double, Double)) -> [Int] {
+    if indexedRevision != revision || grid == nil {
+        grid = SpatialGrid(entries, coordinate: coordinate)
+        indexedRevision = revision
+    }
+    return grid?.indices(lat: lat, lng: lng, latitudeSpan: latitudeSpan, longitudeSpan: longitudeSpan) ?? []
+}
 
 /// 神盾雙雷達高精度前向走廊運算核心（測速照相、施工封路、雪隧進洞引導）
 public final class RadarEngine: ObservableObject {
@@ -35,6 +82,12 @@ public final class RadarEngine: ObservableObject {
     // 實境模擬試駕計時器
     private var simTimer: Timer?
     private var simStep: Int = 0
+
+    private var cameraIndex: SpatialGrid?
+    private var eventIndex: SpatialGrid?
+    private var cameraRevision = -1
+    private var eventRevision = -1
+    private let performanceLog = OSLog(subsystem: "tw.roadguard.aegis", category: .pointsOfInterest)
 
     private var cancellables = Set<AnyCancellable>()
 
@@ -273,7 +326,20 @@ public final class RadarEngine: ObservableObject {
 
     public func recomputeRadarState() {
         let now = Date()
-        let canAlert = isDrivingActive || isSimulating
+        let canAlert = isSimulating || (isDrivingActive && locationManager.hasLocationFix)
+        let cameraCandidates = nearbyIndices(repository.cameras, revision: repository.cameraRevision,
+                                             grid: &cameraIndex, indexedRevision: &cameraRevision,
+                                             lat: currentLat, lng: currentLng,
+                                             latitudeSpan: 0.05, longitudeSpan: 0.05) { ($0.lat, $0.lng) }
+        let longitudeSpan = abs(currentLat) < 60 ? 0.46 : 180
+        let eventCandidates = nearbyIndices(repository.roadEvents, revision: repository.eventRevision,
+                                            grid: &eventIndex, indexedRevision: &eventRevision,
+                                            lat: currentLat, lng: currentLng,
+                                            latitudeSpan: 0.23, longitudeSpan: longitudeSpan) { ($0.lat, $0.lng) }
+        let signpost = OSSignpostID(log: performanceLog)
+        os_signpost(.begin, log: performanceLog, name: "Radar recompute", signpostID: signpost,
+                    "cameras=%{public}d events=%{public}d", cameraCandidates.count, eventCandidates.count)
+        defer { os_signpost(.end, log: performanceLog, name: "Radar recompute", signpostID: signpost) }
         let insideHsuehshan = GeoUtils.isInsideHsuehshanTunnel(lat: currentLat, lng: currentLng)
 
         // 1. 清理過期的已通過測速桿冷卻 (65 秒)
@@ -313,7 +379,8 @@ public final class RadarEngine: ObservableObject {
         var candidateCameras: [ScoredCamera] = []
         var mapVisibleCams: [(camera: SpeedCamera, distance: Double)] = []
 
-        for cam in repository.cameras {
+        for index in cameraCandidates {
+            let cam = repository.cameras[index]
             let dLat = abs(cam.lat - currentLat)
             let dLng = abs(cam.lng - currentLng)
 
@@ -385,16 +452,6 @@ public final class RadarEngine: ObservableObject {
             return sc.distanceMeters <= maxLockRadius
         }
 
-        if canAlert && approachingCameraId != nil {
-            let stillSame = nearestCam?.camera.id == approachingCameraId
-            if !stillSame && approachingCameraMinDist <= 220.0 {
-                voiceEngine.playCameraPassedChime()
-                passedCameraCooldownMap[approachingCameraId!] = now
-                approachingCameraId = nil
-                approachingCameraMinDist = .greatestFiniteMagnitude
-            }
-        }
-
         if canAlert, let nearest = nearestCam {
             if nearest.camera.id != approachingCameraId {
                 approachingCameraId = nearest.camera.id
@@ -410,7 +467,8 @@ public final class RadarEngine: ObservableObject {
         var candidateEvents: [ScoredRoadEvent] = []
         var mapVisibleEvs: [(event: RoadEvent, distance: Double)] = []
 
-        for ev in repository.roadEvents {
+        for index in eventCandidates {
+            let ev = repository.roadEvents[index]
             if ev.isCleared { continue }
             let dLat = abs(ev.lat - currentLat)
             let dLng = abs(ev.lng - currentLng)
@@ -532,6 +590,7 @@ public final class RadarEngine: ObservableObject {
             lat: currentLat,
             lng: currentLng,
             speedKmh: currentSpeedKmh,
+            hasMeasuredSpeed: isDrivingActive && locationManager.hasLocationFix && locationManager.hasMeasuredSpeed,
             bearingDeg: currentBearingDeg,
             bearingLabel: GeoUtils.compassLabel(currentBearingDeg),
             isDrivingActive: isDrivingActive,

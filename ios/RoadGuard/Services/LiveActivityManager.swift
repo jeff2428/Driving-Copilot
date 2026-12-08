@@ -4,44 +4,6 @@ import Combine
 #if canImport(ActivityKit)
 import ActivityKit
 
-public struct RoadGuardActivityAttributes: ActivityAttributes {
-    public struct ContentState: Codable, Hashable {
-        public var speedKmh: Int
-        public var speedLimit: Int?
-        public var isOverspeed: Bool
-        public var cameraTypeLabel: String?
-        public var cameraDistanceMeters: Double?
-        public var hsuehshanLane: String?
-        public var hsuehshanReason: String?
-        public var eventWarning: String?
-
-        public init(
-            speedKmh: Int = 0,
-            speedLimit: Int? = nil,
-            isOverspeed: Bool = false,
-            cameraTypeLabel: String? = nil,
-            cameraDistanceMeters: Double? = nil,
-            hsuehshanLane: String? = nil,
-            hsuehshanReason: String? = nil,
-            eventWarning: String? = nil
-        ) {
-            self.speedKmh = speedKmh
-            self.speedLimit = speedLimit
-            self.isOverspeed = isOverspeed
-            self.cameraTypeLabel = cameraTypeLabel
-            self.cameraDistanceMeters = cameraDistanceMeters
-            self.hsuehshanLane = hsuehshanLane
-            self.hsuehshanReason = hsuehshanReason
-            self.eventWarning = eventWarning
-        }
-    }
-
-    public var title: String
-
-    public init(title: String = "神盾路況即時雷達") {
-        self.title = title
-    }
-}
 #endif
 
 /// 即時動態與動態島 (Live Activities & Dynamic Island) 控制管理員
@@ -80,7 +42,7 @@ public final class LiveActivityManager: ObservableObject {
             do {
                 let activity = try Activity<RoadGuardActivityAttributes>.request(
                     attributes: attributes,
-                    content: .init(state: initialState, staleDate: nil),
+                    content: .init(state: initialState, staleDate: Date().addingTimeInterval(30)),
                     pushType: nil
                 )
                 self.currentActivity = activity
@@ -105,17 +67,18 @@ public final class LiveActivityManager: ObservableObject {
             var hsuehshanLane: String? = nil
             var hsuehshanReason: String? = nil
             if let advice = tunnelAdvice, advice.isApproachingEntrance {
-                hsuehshanLane = "建議走\(advice.recommendedLaneName)"
+                hsuehshanLane = advice.hasLaneRecommendation ? "建議走\(advice.recommendedLaneName)" : advice.unavailableMessage
                 hsuehshanReason = advice.reason
             }
 
             var eventWarning: String? = nil
             if let ev = snapshot.nearestRoadEvent {
-                eventWarning = "\(ev.event.severity.glyph) \(ev.event.roadName)"
+                eventWarning = "\(ev.event.severity.label)・\(ev.event.roadName)"
             }
 
             let newState = RoadGuardActivityAttributes.ContentState(
                 speedKmh: snapshot.speedKmh,
+                hasDisplaySpeed: snapshot.displayedSpeedKmh != nil,
                 speedLimit: nearestCam?.camera.speedLimit,
                 isOverspeed: snapshot.isOverspeed,
                 cameraTypeLabel: nearestCam?.camera.type.label,
@@ -126,7 +89,7 @@ public final class LiveActivityManager: ObservableObject {
             )
 
             Task {
-                await activity.update(.init(state: newState, staleDate: nil))
+                await activity.update(.init(state: newState, staleDate: Date().addingTimeInterval(30)))
             }
         }
         #endif
@@ -136,13 +99,9 @@ public final class LiveActivityManager: ObservableObject {
         #if canImport(ActivityKit)
         if #available(iOS 16.2, *) {
             guard let activity = currentActivity else { return }
-            Task {
-                await activity.end(dismissalPolicy: .immediate)
-                DispatchQueue.main.async {
-                    self.currentActivity = nil
-                    self.isLiveActivityRunning = false
-                }
-            }
+            currentActivity = nil
+            isLiveActivityRunning = false
+            Task { await activity.end(nil, dismissalPolicy: .immediate) }
         }
         #endif
     }

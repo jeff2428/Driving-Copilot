@@ -62,7 +62,7 @@
 <body>
 <div class="container">
     <h1>神盾路況行車助手 隱私權保護政策</h1>
-    <div class="update-date">最後更新日期：2026 年 10 月 27 日 | 適用版本：Android & iOS 雙平台</div>
+    <div class="update-date">最後更新日期：2026 年 11 月 29 日 | 適用版本：Android & iOS 雙平台</div>
 
     <p>歡迎使用「神盾路況行車助手」（以下簡稱「本軟體」或「我們」）。我們極為重視您的隱私權與個人資料保護，並嚴格遵循中華民國《個人資料保護法》、Google Play 開發人員政策以及 Apple App Store 審查指南。本政策旨在向您清楚說明本軟體如何收集、處理、利用您的裝置資訊與定位數據。</p>
 
@@ -81,7 +81,7 @@
     <h3>1. 背景位置資訊 (ACCESS_BACKGROUND_LOCATION)</h3>
     <ul>
         <li><strong>用途宣告</strong>：當您在開車時切換至 Google Maps / Apple 地圖導航、通話中、或關閉螢幕鎖定時，本軟體必須於背景持續接收 GPS 座標，以便在接近測速照相桿、區間測速起終點或道路施工封閉時，能透過語音與懸浮窗提前警示。</li>
-        <li><strong>限制</strong>：背景定位資料僅於本機記憶體進行毫秒級距離比對，計算完畢即拋棄，絕不上傳雲端伺服器。</li>
+        <li><strong>限制</strong>：背景定位用於本機比對。手動啟用偵錯軌跡時，才會保存精確座標與時間。</li>
     </ul>
 
     <h3>2. 前台服務類型 (FOREGROUND_SERVICE_LOCATION)</h3>
@@ -101,24 +101,26 @@
         <li>一旦您通過區間測速終點或超時（2 小時），本機快照立即自動銷毀。</li>
     </ul>
 
-    <h2>三、 第三方服務與廣告 SDK 說明</h2>
-    <p>為支持免費版用路人持續享有全台每日圖資更新，本軟體採用 Google Mobile Ads (AdMob) 提供非個人化或個人化廣告服務：</p>
-    <ul>
-        <li>Google AdMob 可能會收集裝置識別碼（如 Android 廣告 ID / iOS IDFA）與粗略診斷數據以投放廣告。</li>
-        <li>您可以隨時在手機系統設定中重設廣告 ID 或限制廣告追蹤；或升級為 Pro 會員以享受 100% 無廣告純淨體驗。</li>
-    </ul>
+    <h2>三、 外部服務</h2>
+    <p>所有功能免費。App 連線至政府開放資料、雪隧車流服務、地圖圖磚與 GitHub 發行服務。圖磚請求包含正在檢視的地圖區域。</p>
 
     <h2>四、 資料安全防護</h2>
-    <p>本軟體採業界標準之安全設計原則，所有雲端圖資同步皆經由 HTTPS / TLS 1.3 進行加密傳輸與 SHA-256 完整性校驗，杜絕中間人攻擊與假圖資注入。</p>
+    <p>本軟體採業界標準之安全設計原則，雲端圖資與地圖圖磚使用 HTTPS。GitHub 圖資批次依清單比對 SHA-256，校驗失敗時保留可用批次。</p>
 
     <h2>五、 使用者權利與資料刪除</h2>
-    <p>您對自身資料擁有完整控制權：</p>
+    <p>行車軌跡預設關閉。開啟後，CSV 含精確位置、時間、速度與偵錯資訊，保存在本機並排除系統備份及裝置移轉。設定可刪除最近軌跡。使用系統分享後，接收方可另行保存該檔案。</p>
     <ul>
         <li>您可隨時在系統設定中關閉「位置資訊」或「懸浮窗」權限。</li>
         <li>解除安裝本軟體將自動清除您手機內存儲的所有本機快照與設定記錄。</li>
     </ul>
 
-    <h2>六、 聯絡我們 (Contact Information)</h2>
+    <h2>六、 開放資料與圖資出處聲明 (Open Data &amp; OpenStreetMap Attribution)</h2>
+    <ul>
+        <li><strong>政府開放資料</strong>：內政部警政署「測速執法設置點」、警察廣播電臺「即時路況」、內政部國土測繪中心「臺灣通用電子地圖」，依政府資料開放授權條款（Open Government Data License）使用。</li>
+        <li><strong>OpenStreetMap 接近路段資料</strong>：測速接近路段資料 &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap 貢獻者</a>，依 <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank">ODbL v1.0</a> 授權條款使用與釋出。</li>
+    </ul>
+
+    <h2>七、 聯絡我們 (Contact Information)</h2>
     <p>若您對本隱私權政策或個人資料處理有任何疑問、建議或申訴，請透過以下方式與開發團隊聯繫：</p>
     <ul>
         <li><strong>專案官方儲存庫</strong>：<a href="https://github.com/jeff2428/Driving-Copilot" target="_blank">GitHub: Driving-Copilot</a></li>

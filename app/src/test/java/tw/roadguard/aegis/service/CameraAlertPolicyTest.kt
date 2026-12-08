@@ -8,6 +8,7 @@ import tw.roadguard.aegis.model.GeoUtils
 import tw.roadguard.aegis.model.RoadCategory
 import tw.roadguard.aegis.model.RoadEvent
 import tw.roadguard.aegis.model.SpeedCamera
+import tw.roadguard.aegis.model.VoiceAlertMode
 
 class CameraAlertPolicyTest {
     private fun camera(
@@ -233,7 +234,7 @@ class CameraAlertPolicyTest {
         assertEquals(AlertPriority.EMERGENCY_OVERSPEED, outOver.priority)
         assertTrue(outOver.isUrgentTone)
         assertTrue(outOver.isFlushQueue)
-        assertTrue(outOver.speechText?.contains("警車經常出沒點") == true)
+        assertTrue(outOver.speechText?.contains("警察駐點") == true)
         assertTrue(outOver.speechText?.contains("已超速") == true)
 
         // 未超速 100 km/h
@@ -249,6 +250,195 @@ class CameraAlertPolicyTest {
         assertFalse(outNormal.isUrgentTone)
         assertFalse(outNormal.isFlushQueue)
         assertTrue(outNormal.speechText?.contains("注意") == true)
-        assertTrue(outNormal.speechText?.contains("警車經常出沒點") == true)
+        assertTrue(outNormal.speechText?.contains("警察駐點") == true)
+    }
+
+    private fun freewayPoliceSpot(limit: Int = 110) = SpeedCamera(
+        "hot-1", "臺中市", "后里區", "國道一號南下 158.6K 大安溪橋南端避車彎【經常出沒移動式測速】",
+        "內政部警政署國道公路警察局", 24.3312, 120.7185, "南下經常出沒取締", limit, CameraType.HOTSPOT
+    )
+
+    @Test fun freewayPoliceSpotStagesUseDistinctWording() {
+        val cam = freewayPoliceSpot()
+        assertEquals(
+            "注意，前方 1 公里，國道警察經常駐點，速限 110。",
+            CameraAlertPolicy.message(cam, 1, 1000.0, false)
+        )
+        assertEquals(
+            "注意，前方 950 公尺，國道警察經常駐點，速限 110。",
+            CameraAlertPolicy.message(cam, 1, 970.0, false)
+        )
+        assertEquals(
+            "接近警察駐點，前方 400 公尺，速限 110。",
+            CameraAlertPolicy.message(cam, 2, 420.0, false)
+        )
+        assertNotEquals(CameraAlertPolicy.message(cam, 1, 400.0, false), CameraAlertPolicy.message(cam, 2, 400.0, false))
+    }
+
+    @Test fun freewayPoliceSpotOverspeedWordingAtEitherStage() {
+        val cam = freewayPoliceSpot()
+        val expected = "警告！您已超速，前方 400 公尺警察駐點，速限 110，請立即減速！"
+        assertEquals(expected, CameraAlertPolicy.message(cam, 1, 400.0, true))
+        assertEquals(expected, CameraAlertPolicy.message(cam, 2, 400.0, true))
+        assertEquals(
+            "警告！您已超速，前方 1.5 公里警察駐點，速限 110，請立即減速！",
+            CameraAlertPolicy.message(cam, 1, 1520.0, true)
+        )
+    }
+
+    @Test fun freewayPoliceSpotWithoutLimitOmitsLimit() {
+        val cam = freewayPoliceSpot(limit = 0)
+        assertEquals("接近警察駐點，前方 400 公尺。", CameraAlertPolicy.message(cam, 2, 400.0, false))
+    }
+
+    @Test fun arbitratorPoliceSpotDisplayAndInCallWording() {
+        val cam = freewayPoliceSpot()
+        val normal = AlertArbitrator.arbitrate(ArbitrationInput(100, 110, 800.0, cam))
+        assertTrue(normal.displayMessage.contains("警察駐點"))
+        val over = AlertArbitrator.arbitrate(ArbitrationInput(125, 110, 400.0, cam))
+        assertTrue(over.displayMessage.contains("警察駐點"))
+        val inCall = AlertArbitrator.arbitrate(ArbitrationInput(100, 110, 800.0, cam, isInCall = true))
+        assertEquals("通話中視覺警示：前方警察駐點", inCall.displayMessage)
+        val inCallOver = AlertArbitrator.arbitrate(ArbitrationInput(125, 110, 400.0, cam, isInCall = true))
+        assertEquals("通話中視覺警示：⚠️ 警察駐點超速！", inCallOver.displayMessage)
+        for (out in listOf(normal, over, inCall, inCallOver)) {
+            assertFalse(out.displayMessage.contains("警車"))
+            assertFalse(out.speechText?.contains("警車") == true)
+        }
+    }
+
+    @Test fun singleGpsJitterDoesNotSuppressAlerts() {
+        val cam = camera()
+        val tracker = CameraAlertTracker()
+        assertEquals(1, tracker.update(cam, 520.0, 100))
+        assertEquals(0, tracker.update(cam, 510.0, 100))
+        assertEquals("單次 +10 m 抖動不可略過（舊版 +6 m 就整次略過）", 0, tracker.update(cam, 520.0, 100))
+        assertEquals(0, tracker.update(cam, 505.0, 100))
+        assertEquals(2, tracker.update(cam, 395.0, 100))
+    }
+
+    @Test fun movingAwayIsDetectedByTrend() {
+        val cam = camera()
+        val tracker = CameraAlertTracker()
+        assertEquals(2, tracker.update(cam, 300.0, 100))
+        assertEquals(0, tracker.update(cam, 302.0, 100))
+        assertEquals(0, tracker.update(cam, 304.0, 100))
+        assertNull("連續 3 次變大才略過", tracker.update(cam, 306.0, 100))
+        val t2 = CameraAlertTracker()
+        assertEquals(2, t2.update(cam, 300.0, 100))
+        assertNull("比最近距離多 30 m 以上就略過", t2.update(cam, 331.0, 100))
+    }
+
+    @Test fun forgetAllowsCameraToBeAnnouncedAgain() {
+        val cam = camera()
+        val tracker = CameraAlertTracker()
+        assertEquals(1, tracker.update(cam, 900.0, 100))
+        assertEquals(2, tracker.update(cam, 380.0, 100))
+        assertEquals(0, tracker.update(cam, 350.0, 100))
+        tracker.forget(cam.id)
+        assertEquals(1, tracker.update(cam, 950.0, 100))
+        assertEquals(2, tracker.update(cam, 390.0, 100))
+    }
+
+    @Test fun combinedMessageCoversSameLimitDifferentLimitOverspeedAndMarksSecondStage1() {
+        val camA = camera(CameraType.FIXED, "國道一號南向100公里", 100).copy(id = "C-00000001")
+        val camB = camera(CameraType.HOTSPOT, "國道一號南下100.7K避車彎", 100).copy(id = "C-00000002")
+        val groupA100 = tw.roadguard.aegis.model.CameraAlertGroup(camA, listOf(camA.id), 400.0, 0.0, 100, "固定測速")
+        val groupB100 = tw.roadguard.aegis.model.CameraAlertGroup(camB, listOf(camB.id), 700.0, 0.0, 100, "警察駐點")
+
+        // 1. 速限相同句型
+        assertEquals(
+            "注意，前方連續兩處取締，速限 100：400 公尺固定測速，700 公尺警察駐點。",
+            CameraAlertPolicy.combinedMessage(groupA100, groupB100, isOver = false)
+        )
+
+        // 2. 速限不同句型
+        val groupA110 = groupA100.copy(speedLimit = 110)
+        val groupB90 = groupB100.copy(speedLimit = 90)
+        assertEquals(
+            "注意，前方連續兩處取締：400 公尺固定測速，速限 110；700 公尺警察駐點，速限 90。",
+            CameraAlertPolicy.combinedMessage(groupA110, groupB90, isOver = false)
+        )
+
+        // 3. 超速句型
+        assertEquals(
+            "警告！您已超速，前方連續兩處取締，速限 100：400 公尺固定測速，700 公尺警察駐點。",
+            CameraAlertPolicy.combinedMessage(groupA100, groupB100, isOver = true)
+        )
+
+        // 4. 第二組標記已播第一階段後，不重複播報第一階段，進入第二階段才播報 stage 2
+        val tracker = CameraAlertTracker()
+        tracker.markStage1Announced(camB.id, 700.0)
+        assertEquals(0, tracker.update(camB, 600.0, 100))
+        assertEquals(2, tracker.update(camB, 380.0, 100))
+    }
+
+    @Test fun voiceAlertModesResolveActionsCorrectly() {
+        val fixedCam = camera(CameraType.FIXED, "國道一號南向100公里", 100)
+        val techCam = camera(CameraType.TECH, "中正路闖紅燈科技執法", 50)
+        val fullMsg = "完整測試語音"
+
+        // CONCISE 模式：測速類未超速第1次只響提示音、第2次靜默；超速播「請減速！」
+        val c1 = CameraAlertPolicy.resolveVoiceAction(VoiceAlertMode.CONCISE, fixedCam, 1, 800.0, false, fullMsg)
+        assertTrue(c1.playTone)
+        assertNull(c1.speechText)
+
+        val c2 = CameraAlertPolicy.resolveVoiceAction(VoiceAlertMode.CONCISE, fixedCam, 2, 300.0, false, fullMsg)
+        assertFalse(c2.playTone)
+        assertNull(c2.speechText)
+
+        val cOver = CameraAlertPolicy.resolveVoiceAction(VoiceAlertMode.CONCISE, fixedCam, 2, 300.0, true, fullMsg)
+        assertTrue(cOver.playTone)
+        assertTrue(cOver.urgentTone)
+        assertEquals("請減速！", cOver.speechText)
+
+        // CONCISE 模式：闖紅燈與科技執法即使未超速仍播簡短語音
+        val techAction = CameraAlertPolicy.resolveVoiceAction(VoiceAlertMode.CONCISE, techCam, 1, 300.0, false, fullMsg)
+        assertTrue(techAction.playTone)
+        assertNotNull(techAction.speechText)
+        assertTrue(techAction.speechText!!.contains("闖紅燈"))
+
+        // FULL 模式：一律播完整語音
+        val fullAction = CameraAlertPolicy.resolveVoiceAction(VoiceAlertMode.FULL, fixedCam, 1, 800.0, false, fullMsg)
+        assertTrue(fullAction.playTone)
+        assertEquals(fullMsg, fullAction.speechText)
+
+        // BEEP_ONLY 模式：僅提示音，不播語音
+        val beepAction = CameraAlertPolicy.resolveVoiceAction(VoiceAlertMode.BEEP_ONLY, techCam, 1, 300.0, true, fullMsg)
+        assertTrue(beepAction.playTone)
+        assertTrue(beepAction.urgentTone)
+        assertNull(beepAction.speechText)
+    }
+
+    @Test fun overspeedDebouncerRequiresThreeConsecutiveSecondsAndResetsImmediately() {
+        val debouncer = OverspeedDebouncer(3_000L)
+        assertFalse(debouncer.update(true, 1_000L))
+        assertFalse(debouncer.update(true, 3_500L))
+        assertTrue(debouncer.update(true, 4_000L))
+        // 降速立即重置
+        assertFalse(debouncer.update(false, 4_500L))
+        // 重新超速需再等 3 秒
+        assertFalse(debouncer.update(true, 5_000L))
+        assertTrue(debouncer.update(true, 8_000L))
+        // 模擬模式可即時觸發
+        debouncer.reset()
+        assertTrue(debouncer.update(true, 9_000L, immediate = true))
+    }
+
+    @Test fun lockTrackerRespectsTenMinutesAndTwoKmCooldown() {
+        val tracker = CameraLockTracker()
+        val cam = camera(CameraType.FIXED, "國道一號南向100公里", 100).copy(id = "C-COOLDOWN")
+        tracker.lock(cam, CameraLockTracker.Observation.straight(100.0, 0.0), 0L)
+        assertNull(tracker.update(cam.id, CameraLockTracker.Observation.straight(5.0, 0.0), 80, true, 48.0, true, 5_000L))
+        assertNull(tracker.update(cam.id, CameraLockTracker.Observation.straight(15.0, 150.0), 80, true, 48.0, true, 7_000L))
+        val ended = tracker.update(cam.id, CameraLockTracker.Observation.straight(25.0, 150.0), 80, true, 48.0, true, 10_000L)
+        assertEquals(CameraLockTracker.EndReason.PASSED, ended?.reason)
+
+        // 10 分鐘內且距離 < 2 公里（未迴轉縮短 200m）不可再鎖定
+        assertFalse(tracker.canLock(cam.id, 100.0, 100_000L))
+        // 離開 >= 2000 公尺解除冷卻
+        assertTrue(tracker.canLock(cam.id, 2_000.0, 100_000L))
+        // 滿 10 分鐘解除冷卻
+        assertTrue(tracker.canLock(cam.id, 100.0, 10_000L + CameraLockTracker.MEMORY_MS))
     }
 }

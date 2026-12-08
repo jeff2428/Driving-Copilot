@@ -232,11 +232,12 @@ public final class VoiceAlertEngine: NSObject, ObservableObject, AVSpeechSynthes
 
     /// 雪山隧道進洞前車道建議播報 (內側 vs 外側即時車速與推薦)
     public func announceHsuehshanTunnel(advice: HsuehshanAdvice, force: Bool = false) {
+        guard advice.hasLaneRecommendation else { return }
         guard isVoiceEnabled else { return }
         if !force && !isTunnelLaneAlertEnabled { return }
 
         let speed = advice.recommendedLane == "inner" ? advice.innerSpeedKmh : advice.outerSpeedKmh
-        let tunnelMin = advice.tunnelTravelMin.map { Int(round($0)) } ?? 9
+        let tunnelMin = advice.tunnelTravelMin.map { Int(round($0)) }
 
         var text = "即將進入雪山隧道\(advice.directionLabel)。"
         if advice.diffKmh >= 3 {
@@ -247,7 +248,7 @@ public final class VoiceAlertEngine: NSObject, ObservableObject, AVSpeechSynthes
             text += "目前兩線車速相當，建議行駛\(advice.recommendedLaneName)。"
         }
 
-        if let speed = speed, speed > 0 {
+        if let speed = speed, speed > 0, let tunnelMin {
             text += "平均時速約 \(speed) 公里，預估 \(tunnelMin) 分鐘通過。"
         }
 
@@ -260,6 +261,7 @@ public final class VoiceAlertEngine: NSObject, ObservableObject, AVSpeechSynthes
     }
 
     public func checkAndAnnounceHsuehshanTunnel(advice: HsuehshanAdvice) {
+        guard advice.hasLaneRecommendation else { return }
         guard isVoiceEnabled, isTunnelLaneAlertEnabled, advice.isApproachingEntrance else { return }
 
         voiceLock.lock()

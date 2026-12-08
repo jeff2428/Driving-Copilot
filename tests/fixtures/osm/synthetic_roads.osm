@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="tw-roadguard-synthetic-fixture" timestamp="2026-11-22T21:21:25Z">
+  <!-- Scenario 1: 雙向一般道路 (台1線 中正路, lat 25.000 -> 25.010, lng 121.5000) -->
+  <node id="101" lat="25.00000" lon="121.50000"/>
+  <node id="102" lat="25.00250" lon="121.50000"/>
+  <node id="103" lat="25.00500" lon="121.50000"/>
+  <node id="104" lat="25.00750" lon="121.50000"/>
+  <node id="105" lat="25.01000" lon="121.50000"/>
+  <way id="1001">
+    <nd ref="101"/>
+    <nd ref="102"/>
+    <nd ref="103"/>
+    <nd ref="104"/>
+    <nd ref="105"/>
+    <tag k="highway" v="primary"/>
+    <tag k="name" v="中正路"/>
+    <tag k="ref" v="台1線"/>
+  </way>
+
+  <!-- Scenario 2, 3, 4: 雙向分隔國道 (國道1號 南下/北上) + 匯入/出口匝道 + 30m 外平行側車道 (新五路) -->
+  <!-- 國道1號南下主線 (lat 25.035 -> 25.020, lng 121.5100, 分為上游段 2001 與下游段 2002 在 node 202 交會) -->
+  <node id="201" lat="25.03500" lon="121.51000"/>
+  <node id="202" lat="25.02800" lon="121.51000"/>
+  <node id="203" lat="25.02400" lon="121.51000"/>
+  <node id="204" lat="25.02000" lon="121.51000"/>
+  <way id="2001">
+    <nd ref="201"/>
+    <nd ref="202"/>
+    <tag k="highway" v="motorway"/>
+    <tag k="name" v="中山高速公路"/>
+    <tag k="ref" v="國道1號"/>
+  </way>
+  <way id="2002">
+    <nd ref="202"/>
+    <nd ref="203"/>
+    <nd ref="204"/>
+    <tag k="highway" v="motorway"/>
+    <tag k="name" v="中山高速公路"/>
+    <tag k="ref" v="國道1號"/>
+  </way>
+  <!-- 匯入 node 202 的側向入口匝道 (測試往上游走遇到岔路時，必須選同 ref/name 的主幹 2001，不可走進匝道 2003) -->
+  <node id="205" lat="25.03300" lon="121.50850"/>
+  <way id="2003">
+    <nd ref="205"/>
+    <nd ref="202"/>
+    <tag k="highway" v="motorway_link"/>
+    <tag k="name" v="五股入口匝道"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+
+  <!-- 國道1號北上主線 (lat 25.020 -> 25.035, lng 121.5102, 距南下約 20m) -->
+  <node id="211" lat="25.02000" lon="121.51020"/>
+  <node id="212" lat="25.02400" lon="121.51020"/>
+  <node id="213" lat="25.02800" lon="121.51020"/>
+  <node id="214" lat="25.03500" lon="121.51020"/>
+  <way id="2011">
+    <nd ref="211"/>
+    <nd ref="212"/>
+    <nd ref="213"/>
+    <nd ref="214"/>
+    <tag k="highway" v="motorway"/>
+    <tag k="name" v="中山高速公路"/>
+    <tag k="ref" v="國道1號"/>
+  </way>
+
+  <!-- Scenario 3: 北上出口匝道 (motorway_link, 從 node 211 分出往東北延伸約 600m) -->
+  <node id="221" lat="25.02250" lon="121.51070"/>
+  <node id="222" lat="25.02550" lon="121.51130"/>
+  <way id="2021">
+    <nd ref="211"/>
+    <nd ref="221"/>
+    <nd ref="222"/>
+    <tag k="highway" v="motorway_link"/>
+    <tag k="name" v="五股交流道出口匝道"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+
+  <!-- Scenario 4: 30m 外的平行側車道 (lng 121.50970, 距國道南下主線 121.51000 約 30.2m) -->
+  <node id="231" lat="25.03500" lon="121.50970"/>
+  <node id="232" lat="25.02800" lon="121.50970"/>
+  <node id="233" lat="25.02000" lon="121.50970"/>
+  <way id="2031">
+    <nd ref="231"/>
+    <nd ref="232"/>
+    <nd ref="233"/>
+    <tag k="highway" v="secondary"/>
+    <tag k="name" v="新五路二段"/>
+    <tag k="ref" v="市道107甲"/>
+  </way>
+
+  <!-- Scenario 5: 高架與其下方平面道路 (市民大道高架 vs 市民大道平面, 水平僅相距 5m) -->
+  <node id="501" lat="25.05000" lon="121.53000"/>
+  <node id="502" lat="25.05600" lon="121.53000"/>
+  <node id="503" lat="25.06200" lon="121.53000"/>
+  <way id="5001">
+    <nd ref="501"/>
+    <nd ref="502"/>
+    <nd ref="503"/>
+    <tag k="highway" v="trunk"/>
+    <tag k="bridge" v="yes"/>
+    <tag k="name" v="市民大道高架道路"/>
+    <tag k="ref" v="市民高架"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+
+  <node id="511" lat="25.05000" lon="121.53005"/>
+  <node id="512" lat="25.05600" lon="121.53005"/>
+  <node id="513" lat="25.06200" lon="121.53005"/>
+  <way id="5011">
+    <nd ref="511"/>
+    <nd ref="512"/>
+    <nd ref="513"/>
+    <tag k="highway" v="primary"/>
+    <tag k="name" v="市民大道平面車道"/>
+    <tag k="oneway" v="yes"/>
+  </way>
+
+  <!-- Scenario 6: S 彎山路 (台9線北宜公路, lat 24.900 -> 24.908) -->
+  <node id="601" lat="24.90000" lon="121.60000"/>
+  <node id="602" lat="24.90150" lon="121.60120"/>
+  <node id="603" lat="24.90300" lon="121.60180"/>
+  <node id="604" lat="24.90450" lon="121.60000"/>
+  <node id="605" lat="24.90600" lon="121.59820"/>
+  <node id="606" lat="24.90750" lon="121.59880"/>
+  <node id="607" lat="24.90900" lon="121.60000"/>
+  <way id="6001">
+    <nd ref="601"/>
+    <nd ref="602"/>
+    <nd ref="603"/>
+    <nd ref="604"/>
+    <nd ref="605"/>
+    <nd ref="606"/>
+    <nd ref="607"/>
+    <tag k="highway" v="primary"/>
+    <tag k="name" v="北宜公路"/>
+    <tag k="ref" v="台9線"/>
+  </way>
+</osm>

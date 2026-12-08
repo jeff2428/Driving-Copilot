@@ -2,6 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: https://wmts.nlsc.gov.tw https://tile.openstreetmap.org; frame-src 'none'; base-uri 'none'; form-action 'none'" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <style>/*LEAFLET_CSS*/</style>
 <style>
@@ -11,6 +12,7 @@
   /* 夜間模式：把國土測繪中心白底圖反轉為深色，保留道路層次 */
   body.night .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.82) contrast(0.92) saturate(0.55); }
   .leaflet-control-attribution { font-size:9px !important; background:rgba(255,255,255,0.55) !important; }
+  .leaflet-bottom.leaflet-right { bottom:var(--cockpit-bottom-inset, 0px); }
   body.night .leaflet-control-attribution { background:rgba(14,20,32,0.6) !important; color:#94A3B8 !important; }
   body.night .leaflet-control-attribution a { color:#94A3B8 !important; }
 
@@ -52,15 +54,20 @@
     transition: transform .25s ease-out;
   }
 
-  .leaflet-popup-content-wrapper { border-radius:14px; }
-  .leaflet-popup-content { margin:10px 12px; font-size:13px; line-height:1.45; }
+  .leaflet-popup-content-wrapper { border-radius:14px; background:#F8FAFC; color:#0F172A; }
+  .leaflet-popup-tip { background:#F8FAFC; }
+  .leaflet-popup-content { margin:12px 16px; font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
   body.night .leaflet-popup-content-wrapper {
-    background:rgba(15,23,42,0.92); color:#F8FAFC;
-    border:1px solid rgba(56,189,248,0.48); backdrop-filter:blur(10px);
+    background:#0F172A; color:#F8FAFC;
+    border:1px solid #475569;
     box-shadow:0 8px 24px rgba(0,0,0,0.55);
   }
-  body.night .leaflet-popup-tip { background:rgba(15,23,42,0.92); }
+  body.night .leaflet-popup-tip { background:#0F172A; }
   body.night .leaflet-popup-close-button { color:#94A3B8 !important; }
+  .cam.hot, .cam.hotspot.hot, .ev.hot { animation:none; }
+  @media (prefers-reduced-motion: reduce) {
+    .cam.hot, .ev.hot, .me svg { animation: none; transition: none; }
+  }
 </style>
 </head>
 <body>
@@ -74,9 +81,24 @@
   var NLSC = 'https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}';
   var OSM  = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
-  function notify(name, v) {
-    try { if (window.Android && Android[name]) Android[name](String(v)); } catch (e) {}
-    try { if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers[name]) window.webkit.messageHandlers[name].postMessage(v); } catch (e) {}
+  var nativePort;
+  window.addEventListener('message', function (event) {
+    if (event.data === 'roadguard-map' && event.ports.length === 1) nativePort = event.ports[0];
+  });
+
+  function notify(name, value) {
+    if (nativePort && name === 'onFollowChanged') nativePort.postMessage(String(value));
+  }
+
+  function popup(title, description, detail) {
+    var container = document.createElement('div');
+    var heading = document.createElement('b');
+    var footer = document.createElement('small');
+    heading.textContent = title;
+    footer.textContent = detail;
+    container.append(heading, document.createElement('br'),
+      document.createTextNode(description), document.createElement('br'), footer);
+    return container;
   }
 
   function init() {
@@ -85,14 +107,13 @@
     map.attributionControl.setPrefix(false);
 
     tiles = L.tileLayer(NLSC, { maxZoom:19, maxNativeZoom:19,
-      attribution:'© 內政部國土測繪中心 臺灣通用電子地圖' }).addTo(map);
+      attribution:'© 內政部國土測繪中心 臺灣通用電子地圖 ｜ 測速接近路段資料 © <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap 貢獻者</a>（依 <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank">ODbL</a> 授權）' }).addTo(map);
     // 主圖磚失敗時自動改用 OpenStreetMap
     var fallbackUsed = false;
     tiles.on('tileerror', function () {
       if (fallbackUsed) return;
       fallbackUsed = true;
       tiles.setUrl(OSM);
-      map.attributionControl.addAttribution('© OpenStreetMap');
     });
 
     map.on('dragstart', function () { if (follow) { follow = false; notify('onFollowChanged', false); } });
@@ -105,6 +126,10 @@
            '<path d="M20 5 L31 32 L20 26 L9 32 Z" fill="#2563EB" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/>' +
            '</svg></div>' });
   }
+
+  window.setControlInset = function (bottom) {
+    document.documentElement.style.setProperty('--cockpit-bottom-inset', Math.max(0, bottom) + 'px');
+  };
 
   window.setNight = function (on) {
     init();
@@ -247,11 +272,11 @@
         var isHotspot = !!c.hotspot || c.type === '經常出沒點';
         var cls = 'cam' + (isInterval ? ' interval' : '') + (isHotspot ? ' hotspot' : '') + (c.hot ? ' hot' : '');
         return L.divIcon({ className:'', iconSize:[22,22], iconAnchor:[11,11],
-          html:'<div class="' + cls + '">' + c.limit + '</div>' });
+          html:'<div class="' + cls + '">' + Number(c.limit) + '</div>' });
       },
       function (c) {
         var prefix = (c.hotspot || c.type === '經常出沒點') ? '🚨 ' : '';
-        return '<b>' + prefix + c.type + '・速限 ' + c.limit + '</b><br>' + c.address + '<br><small>方向：' + c.direct + '</small>';
+        return popup(prefix + c.type + '・速限 ' + c.limit, c.address, '方向：' + c.direct);
       },
       function (c) { return c.id; });
 
@@ -262,12 +287,12 @@
         return L.divIcon({ className:'', iconSize:[24,24], iconAnchor:[12,12],
           html:'<div class="' + clsEvent(e) + '">' + (glyph[e.severity] || '!') + '</div>' });
       },
-      function (e) { return '<b>' + e.label + '｜' + e.road + '</b><br>' + e.comment + '<br><small>' + e.schedule + '</small>'; },
+      function (e) { return popup(e.label + '｜' + e.road, e.comment, e.schedule); },
       function (e) { return e.id; });
   };
 
   function clsEvent(e) {
-    return 'ev ' + e.severity + (e.hot ? ' hot' : '');
+    return 'ev ' + (/^(CLOSURE|CONSTRUCTION|HAZARD|CONGESTION)$/.test(e.severity) ? e.severity : '') + (e.hot ? ' hot' : '');
   }
 
   init();

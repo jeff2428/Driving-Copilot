@@ -1,0 +1,13 @@
+scenario,target,distance,angle,minDistance,freeway,expectedPass
+curve,C1,180,18,180,false,false
+curve,C1,120,85,110,false,false
+curve,C1,10,145,8,false,true
+parallel,P1,100,125,85,true,false
+parallel,P1,90,145,60,true,false
+double,D1,35,80,21,true,false
+double,D1,12,150,10,true,true
+double,D2,110,12,110,true,false
+double,D2,16,140,13,true,true
+gps-loss,T1,150,65,150,true,false
+restart,T1,70,120,100,true,false
+turn-back,U1,20,12,10,false,false

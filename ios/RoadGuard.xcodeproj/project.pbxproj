@@ -73,6 +73,8 @@
 			isa = PBXGroup;
 			children = (
 				43497EFDA4A35B83B7835A44 /* RoadGuard.app */,
+				14F94A61117F5F8AAB376FBB,
+				EAC151CCAD405DEE801D73D4,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -161,11 +163,11 @@
 				3C329A81619C5A58876EC932 /* Sources */,
 				A925E63F0928593FB86CA734 /* Frameworks */,
 				1CA8B4268174590E9657A9E3 /* Resources */,
+				756060DB14585D3ABCD67037,
 			);
 			buildRules = (
 			);
-			dependencies = (
-			);
+			dependencies = (724552C74D57576198378E9E);
 			name = RoadGuard;
 			productName = RoadGuard;
 			productReference = 43497EFDA4A35B83B7835A44 /* RoadGuard.app */;
@@ -200,6 +202,8 @@
 			projectRoot = "";
 			targets = (
 				BF3397C8FCE1582A9AE0189B /* RoadGuard */,
+				FB73F94C624F5CD2878BDE3D,
+				4B8214B68DEE53019D60903C,
 			);
 		};
 /* End PBXProject section */
@@ -225,6 +229,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FF08197878125CC79E6FC365,
 				20ADFBCD57985802B4078CD9 /* RoadGuardApp.swift in Sources */,
 				516554E77DC3552DB3F56F35 /* Models.swift in Sources */,
 				7116A5EF6754549C8655AEC2 /* HsuehshanTunnelClient.swift in Sources */,
@@ -352,6 +357,33 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+		9B7E7857F1C95B7F9735EE3D = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RoadGuardLiveActivity/RoadGuardActivityAttributes.swift"; sourceTree = SOURCE_ROOT; };
+		876DE060830D54998E79452B = {isa = PBXBuildFile; fileRef = 9B7E7857F1C95B7F9735EE3D; };
+		0714E26E045952958EF7DB9E = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RoadGuardLiveActivity/RoadGuardLiveActivity.swift"; sourceTree = SOURCE_ROOT; };
+		0A4C3000F1BC5E86BEC6455F = {isa = PBXBuildFile; fileRef = 0714E26E045952958EF7DB9E; };
+		0915D12EB67E5C60AA3D85F1 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (876DE060830D54998E79452B, 0A4C3000F1BC5E86BEC6455F); runOnlyForDeploymentPostprocessing = 0; };
+		14F94A61117F5F8AAB376FBB = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; path = RoadGuardLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		4A9D4EBC90525F739EA461C7 = {isa = XCBuildConfiguration; name = Debug; buildSettings = { PRODUCT_NAME = "RoadGuardLiveActivity"; SWIFT_VERSION = 5.0; CODE_SIGNING_ALLOWED = NO; PRODUCT_BUNDLE_IDENTIFIER = tw.roadguard.aegis.live; APPLICATION_EXTENSION_API_ONLY = YES; SKIP_INSTALL = YES; INFOPLIST_FILE = RoadGuardLiveActivity/Info.plist; MARKETING_VERSION = 2.0.17; CURRENT_PROJECT_VERSION = 19; TARGETED_DEVICE_FAMILY = "1,2"; }; };
+		65CC52D57512585596A7EE0B = {isa = XCBuildConfiguration; name = Release; buildSettings = { PRODUCT_NAME = "RoadGuardLiveActivity"; SWIFT_VERSION = 5.0; CODE_SIGNING_ALLOWED = NO; PRODUCT_BUNDLE_IDENTIFIER = tw.roadguard.aegis.live; APPLICATION_EXTENSION_API_ONLY = YES; SKIP_INSTALL = YES; INFOPLIST_FILE = RoadGuardLiveActivity/Info.plist; MARKETING_VERSION = 2.0.17; CURRENT_PROJECT_VERSION = 19; TARGETED_DEVICE_FAMILY = "1,2"; }; };
+		C48B163A5F0F5D9B9B502426 = {isa = XCConfigurationList; buildConfigurations = (4A9D4EBC90525F739EA461C7, 65CC52D57512585596A7EE0B); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		FB73F94C624F5CD2878BDE3D = {isa = PBXNativeTarget; name = RoadGuardLiveActivity; productName = RoadGuardLiveActivity; productType = "com.apple.product-type.app-extension"; productReference = 14F94A61117F5F8AAB376FBB; buildConfigurationList = C48B163A5F0F5D9B9B502426; buildPhases = (0915D12EB67E5C60AA3D85F1); buildRules = (); dependencies = (); };
+		1037D1408A8558F6A3BA1C6C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RoadGuardTests/RouteReplayTests.swift"; sourceTree = SOURCE_ROOT; };
+		F248C7499308511A816303C8 = {isa = PBXBuildFile; fileRef = 1037D1408A8558F6A3BA1C6C; };
+		C0E993874F19577CB8417699 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (F248C7499308511A816303C8); runOnlyForDeploymentPostprocessing = 0; };
+		BDD2835741A75C0AB149A79E = {isa = PBXFileReference; lastKnownFileType = text; path = "../tests/fixtures/alert-replay.csv"; sourceTree = SOURCE_ROOT; };
+		287581F2CAA75F22A79DD209 = {isa = PBXBuildFile; fileRef = BDD2835741A75C0AB149A79E; };
+		E98F1F93331256EDA44CF404 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (287581F2CAA75F22A79DD209); runOnlyForDeploymentPostprocessing = 0; };
+		EAC151CCAD405DEE801D73D4 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = RoadGuardTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		24581F52225F5AF29763FF2E = {isa = XCBuildConfiguration; name = Debug; buildSettings = { PRODUCT_NAME = "RoadGuardTests"; SWIFT_VERSION = 5.0; CODE_SIGNING_ALLOWED = NO; PRODUCT_BUNDLE_IDENTIFIER = tw.roadguard.aegis.tests; GENERATE_INFOPLIST_FILE = YES; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RoadGuard.app/RoadGuard"; BUNDLE_LOADER = "$(TEST_HOST)"; }; };
+		00FEB71148E85386894F0BC5 = {isa = XCBuildConfiguration; name = Release; buildSettings = { PRODUCT_NAME = "RoadGuardTests"; SWIFT_VERSION = 5.0; CODE_SIGNING_ALLOWED = NO; PRODUCT_BUNDLE_IDENTIFIER = tw.roadguard.aegis.tests; GENERATE_INFOPLIST_FILE = YES; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/RoadGuard.app/RoadGuard"; BUNDLE_LOADER = "$(TEST_HOST)"; }; };
+		0B7F6ADAA30D593590CB2408 = {isa = XCConfigurationList; buildConfigurations = (24581F52225F5AF29763FF2E, 00FEB71148E85386894F0BC5); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		C5AD53F319F15A4D92C50CAA = {isa = PBXTargetDependency; target = BF3397C8FCE1582A9AE0189B; };
+		4B8214B68DEE53019D60903C = {isa = PBXNativeTarget; name = RoadGuardTests; productName = RoadGuardTests; productType = "com.apple.product-type.bundle.unit-test"; productReference = EAC151CCAD405DEE801D73D4; buildConfigurationList = 0B7F6ADAA30D593590CB2408; buildPhases = (C0E993874F19577CB8417699, E98F1F93331256EDA44CF404); buildRules = (); dependencies = (C5AD53F319F15A4D92C50CAA); };
+		FF08197878125CC79E6FC365 = {isa = PBXBuildFile; fileRef = 9B7E7857F1C95B7F9735EE3D; };
+		3DCC4FCF4A8D507E8A39BF75 = {isa = PBXBuildFile; fileRef = 14F94A61117F5F8AAB376FBB; settings = {ATTRIBUTES = (RemoveHeadersOnCopy); }; };
+		756060DB14585D3ABCD67037 = {isa = PBXCopyFilesBuildPhase; name = "Embed App Extensions"; dstPath = ""; dstSubfolderSpec = 13; buildActionMask = 2147483647; files = (3DCC4FCF4A8D507E8A39BF75); runOnlyForDeploymentPostprocessing = 0; };
+		724552C74D57576198378E9E = {isa = PBXTargetDependency; target = FB73F94C624F5CD2878BDE3D; };
 
 	};
 	rootObject = 4B9BE16EC6BB514BB902338F /* Project object */;
