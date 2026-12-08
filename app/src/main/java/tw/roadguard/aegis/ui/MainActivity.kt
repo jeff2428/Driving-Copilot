@@ -30,6 +30,8 @@ import android.webkit.WebMessage
 import android.webkit.WebMessagePort
 import android.webkit.WebResourceRequest
 import tw.roadguard.aegis.ads.AppUpdateManager
+import tw.roadguard.aegis.data.FreewayTunnelRegistry
+import tw.roadguard.aegis.data.FreewayTunnelRepository
 import tw.roadguard.aegis.data.HsuehshanTunnelClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -145,6 +147,7 @@ class MainActivity : AppCompatActivity() {
             svc = (binder as? RoadGuardService.LocalBinder)?.getService() ?: return
             bound = true
             svc?.addSnapshotListener(snapshotListener)
+            svc?.requestFreshRoadEventsAsync(force = false)
             styleVoiceFab()
             updateManager.checkForAppUpdate(this@MainActivity)
             if (pendingDriveStart) {
@@ -187,6 +190,11 @@ class MainActivity : AppCompatActivity() {
         }
         buildUi()
         bindRadarService()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        svc?.requestFreshRoadEventsAsync(force = false)
     }
 
     override fun onResume() {
@@ -897,128 +905,234 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var tunnelCardDir: String = "S"
+    private var tunnelBoardExpanded: Boolean? = null
+    private var tunnelBoardShowAll: Boolean = false
 
-    private fun buildHsuehshanTunnelCard(): View {
-        val card = LinearLayout(this).apply {
+    private fun formatRoadEventsFreshness(s: RadarSnapshot): String = when (s.roadEventsSyncState) {
+        RoadEventsSyncState.CHECKING -> "正在確認即時路況…"
+        RoadEventsSyncState.FRESH -> "路況最新 ${s.roadEventsUpdatedClock}"
+        RoadEventsSyncState.OFFLINE_CACHED -> "路況離線 · 沿用 ${s.roadEventsUpdatedClock}"
+    }
+
+    private fun buildFreewayTunnelBoard(s: RadarSnapshot): View {
+        val nearest = if (s.hasLocationFix || s.isSimulating) {
+            FreewayTunnelRegistry.findNearestWithin(s.lat, s.lng, 15_000.0)
+        } else {
+            null
+        }
+        val isExpanded = tunnelBoardExpanded ?: (nearest != null)
+
+        val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded("#111827", 14)
+            background = AppleMapTheme.roundedRect(pal.groupBg, dp(14).toFloat(), pal.glassBorder, 1)
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            val lp = LinearLayout.LayoutParams(MATCH, WRAP).apply {
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply {
                 bottomMargin = dp(12)
             }
-            layoutParams = lp
         }
 
-        val topRow = LinearLayout(this).apply {
+        // 收合狀態：附近無國道隧道（>15km）且未展開 → 單行精簡入口，點擊展開全部 10 座
+        if (!isExpanded) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setOnClickListener {
+                    tunnelBoardExpanded = true
+                    tunnelBoardShowAll = true
+                    FreewayTunnelRepository.shared.refreshAsync(force = false) {
+                        runOnUiThread { svc?.latestSnapshot?.let { snap -> renderNearbyList(snap) } }
+                    }
+                    svc?.latestSnapshot?.let { renderNearbyList(it) }
+                }
+            }
+            row.addView(tv("國道隧道即時車道（10 座）", 14f, cText, true), lp(0, WRAP, 1f))
+            row.addView(tv("點擊展開 ▾", 12.5f, cBlue, true))
+            container.addView(row)
+            return container
+        }
+
+        // 展開狀態標頭：標題 + 方向切換 + 收合按鈕
+        val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        topRow.addView(tv("🚇 雪隧即時車道建議", 14.5f, "#38BDF8", true), lp(0, WRAP, 1f))
+        val titleText = if (nearest != null && !tunnelBoardShowAll) {
+            "${nearest.tunnel.freewayName} ${nearest.tunnel.name}"
+        } else {
+            "國道隧道即時車道（10 座）"
+        }
+        header.addView(tv(titleText, 14.5f, cBlue, true), lp(0, WRAP, 1f))
 
-        val btnS = tv("南下 (往宜蘭)", 12f, if (tunnelCardDir == "S") "#FFFFFF" else cSub, true).apply {
-            background = if (tunnelCardDir == "S") rounded(cBlue, 8) else rounded(cField, 8)
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+        val collapseBtn = tv("收合 ▴", 12f, cSub, true).apply {
+            setPadding(dp(8), dp(4), dp(4), dp(4))
+            setOnClickListener {
+                tunnelBoardExpanded = false
+                svc?.latestSnapshot?.let { renderNearbyList(it) }
+            }
+        }
+        header.addView(collapseBtn)
+        container.addView(header)
+
+        // 方向切換列
+        val dirRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply {
+                topMargin = dp(8)
+                bottomMargin = dp(8)
+            }
+        }
+        val btnS = tv("南下／東行", 12f, if (tunnelCardDir == "S") "#FFFFFF" else cSub, true).apply {
+            background = AppleMapTheme.roundedRect(if (tunnelCardDir == "S") pal.blue else pal.fieldBg, dp(8).toFloat())
+            setPadding(dp(10), dp(5), dp(10), dp(5))
             setOnClickListener {
                 tunnelCardDir = "S"
                 svc?.latestSnapshot?.let { renderNearbyList(it) }
             }
         }
-        val btnN = tv("北上 (往台北)", 12f, if (tunnelCardDir == "N") "#FFFFFF" else cSub, true).apply {
-            background = if (tunnelCardDir == "N") rounded(cBlue, 8) else rounded(cField, 8)
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+        val btnN = tv("北上／西行", 12f, if (tunnelCardDir == "N") "#FFFFFF" else cSub, true).apply {
+            background = AppleMapTheme.roundedRect(if (tunnelCardDir == "N") pal.blue else pal.fieldBg, dp(8).toFloat())
+            setPadding(dp(10), dp(5), dp(10), dp(5))
             setOnClickListener {
                 tunnelCardDir = "N"
                 svc?.latestSnapshot?.let { renderNearbyList(it) }
             }
         }
-        topRow.addView(btnS)
-        topRow.addView(btnN, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(6) })
-        card.addView(topRow)
-
-        val advice = HsuehshanTunnelClient.getAdvice(tunnelCardDir, 0.0)
-
-        // 建議車道橫幅
-        val adviceBanner = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = rounded("#1E293B", 10)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            val lp = LinearLayout.LayoutParams(MATCH, WRAP).apply {
-                topMargin = dp(8)
-                bottomMargin = dp(8)
-            }
-            layoutParams = lp
-        }
-        adviceBanner.addView(tv(if (advice.hasLaneRecommendation) "建議走${advice.recommendedLaneName}（${advice.recommendedLaneSide}）" else advice.unavailableMessage, 13.5f, "#34D399", true), lp(0, WRAP, 1f))
-        adviceBanner.addView(tv(advice.reason, 12f, "#FBBF24"))
-        card.addView(adviceBanner)
-
-        // 內側 vs 外側速度對比欄
-        val colsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-
-        val innerSpeedStr = advice.innerSpeedKmh?.let { "$it km/h" } ?: "--"
-        val innerCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = if (advice.recommendedLane == "inner") rounded("#064E3B", 10) else rounded("#1F2937", 10)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-        }
-        innerCol.addView(tv("內側車道 (左線)", 12f, if (advice.recommendedLane == "inner") "#A7F3D0" else cSub))
-        innerCol.addView(tv(innerSpeedStr, 17f, if (advice.recommendedLane == "inner") "#34D399" else "#FFFFFF", true))
-        val innerMinStr = advice.innerTravelMin?.let { "約 ${String.format("%.1f", it)} 分" } ?: "--"
-        innerCol.addView(tv(innerMinStr, 11f, cSub))
-        colsRow.addView(innerCol, lp(0, WRAP, 1f))
-
-        val outerSpeedStr = advice.outerSpeedKmh?.let { "$it km/h" } ?: "--"
-        val outerCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = if (advice.recommendedLane == "outer") rounded("#064E3B", 10) else rounded("#1F2937", 10)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-        }
-        outerCol.addView(tv("外側車道 (右線)", 12f, if (advice.recommendedLane == "outer") "#A7F3D0" else cSub))
-        outerCol.addView(tv(outerSpeedStr, 17f, if (advice.recommendedLane == "outer") "#34D399" else "#FFFFFF", true))
-        val outerMinStr = advice.outerTravelMin?.let { "約 ${String.format("%.1f", it)} 分" } ?: "--"
-        outerCol.addView(tv(outerMinStr, 11f, cSub))
-        colsRow.addView(outerCol, lp(0, WRAP, 1f).apply { leftMargin = dp(8) })
-        card.addView(colsRow)
-
-        // 試聽語音與提醒
-        val bottomRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            val lp = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) }
-            layoutParams = lp
-        }
-        bottomRow.addView(tv("⚠️ 雪隧內雙白線禁止變換車道", 11f, "#94A3B8"), lp(0, WRAP, 1f))
-
-        val btnVoice = tv("🔊 試聽語音", 12f, "#38BDF8", true).apply {
-            background = rounded("#0F2942", 8)
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            setOnClickListener {
-                val current = HsuehshanTunnelClient.getAdvice(advice.direction, 1200.0)
-                if (current.hasLaneRecommendation) {
-                    svc?.voiceEngine?.announceHsuehshanTunnel(current, force = true)
-                } else {
-                    Toast.makeText(this@MainActivity, current.unavailableMessage, Toast.LENGTH_SHORT).show()
+        dirRow.addView(btnS)
+        dirRow.addView(btnN, LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(6) })
+        if (nearest != null) {
+            val toggleAllLabel = if (tunnelBoardShowAll) "僅看最近隧道" else "查看全部 10 座"
+            val toggleAllBtn = tv(toggleAllLabel, 11.5f, cBlue, true).apply {
+                setPadding(dp(8), dp(4), dp(4), dp(4))
+                setOnClickListener {
+                    tunnelBoardShowAll = !tunnelBoardShowAll
+                    svc?.latestSnapshot?.let { renderNearbyList(it) }
                 }
             }
+            dirRow.addView(View(this), lp(0, 1, 1f))
+            dirRow.addView(toggleAllBtn)
         }
-        if (advice.hasLaneRecommendation) bottomRow.addView(btnVoice)
-        card.addView(bottomRow)
+        container.addView(dirRow)
 
-        return card
+        val roadEvents = svc?.repository?.roadEvents ?: emptyList()
+        val tunnelsToShow = if (nearest != null && !tunnelBoardShowAll) {
+            listOf(nearest.tunnel)
+        } else {
+            FreewayTunnelRegistry.ALL_TUNNELS
+        }
+
+        tunnelsToShow.forEachIndexed { idx, spec ->
+            val advice = FreewayTunnelRepository.shared.getAdvice(
+                tunnelId = spec.id,
+                direction = tunnelCardDir,
+                distanceMeters = 0.0,
+                isApproaching = false,
+                roadEvents = roadEvents
+            ) ?: return@forEachIndexed
+            container.addView(buildSingleTunnelItemView(spec, advice, isCompact = tunnelsToShow.size > 1, isLast = idx == tunnelsToShow.lastIndex))
+        }
+
+        return container
+    }
+
+    private fun buildSingleTunnelItemView(
+        spec: FreewayTunnelRegistry.FreewayTunnelSpec,
+        advice: HsuehshanAdvice,
+        isCompact: Boolean,
+        isLast: Boolean
+    ): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = AppleMapTheme.roundedRect(pal.fieldBg, dp(10).toFloat())
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply {
+                if (!isLast) bottomMargin = dp(8)
+            }
+        }
+
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val lenKmStr = String.format(Locale.TAIWAN, "%.1fkm", spec.lengthMeters / 1000.0)
+        head.addView(tv("${spec.freewayName} ${spec.name} ($lenKmStr)", 13f, cText, true), lp(0, WRAP, 1f))
+        head.addView(tv(advice.dataSourceLabel, 10.5f, cSub))
+        box.addView(head)
+
+        val recText = when {
+            advice.hasLaneRecommendation -> "建議走${advice.recommendedLaneName} · ${advice.reason}"
+            advice.observationStatus == TunnelObservationStatus.VALID -> advice.reason
+            else -> advice.unavailableMessage
+        }
+        val recColor = when {
+            advice.hasLaneRecommendation -> cGreen
+            else -> cSub
+        }
+        box.addView(tv(recText, 12.5f, recColor, advice.hasLaneRecommendation).apply {
+            setPadding(0, dp(4), 0, dp(6))
+        })
+
+        // 車道速率橫列（支援 2 車道與 3 車道）
+        val colsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun laneCell(label: String, speed: Int?, isRec: Boolean, leftGap: Boolean): View {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = AppleMapTheme.roundedRect(if (isRec) pal.green else pal.groupBg, dp(8).toFloat())
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+                layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f).apply {
+                    if (leftGap) leftMargin = dp(6)
+                }
+                addView(tv(label, 11f, if (isRec) "#FFFFFF" else cSub))
+                addView(tv(speed?.let { "$it km/h" } ?: "--", if (isCompact) 14f else 16f, if (isRec) "#FFFFFF" else cText, true))
+            }
+        }
+        colsRow.addView(laneCell("內側", advice.innerSpeedKmh, advice.recommendedLane == "inner", false))
+        if (spec.laneCount >= 3) {
+            colsRow.addView(laneCell("中線", advice.middleSpeedKmh, advice.recommendedLane == "middle", true))
+        }
+        colsRow.addView(laneCell("外側", advice.outerSpeedKmh, advice.recommendedLane == "outer", true))
+        box.addView(colsRow)
+
+        if (!isCompact || advice.hasLaneRecommendation) {
+            val foot = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) }
+            }
+            val ruleText = if (spec.prohibitsLaneChange) "隧道內禁止變換車道" else "請依車流安全行駛"
+            foot.addView(tv("$ruleText · 更新 ${advice.dataTime}", 11f, cSub), lp(0, WRAP, 1f))
+            if (advice.hasLaneRecommendation) {
+                val btnVoice = tv("試聽語音", 11.5f, cBlue, true).apply {
+                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                    setOnClickListener {
+                        val current = FreewayTunnelRepository.shared.getAdvice(
+                            tunnelId = spec.id,
+                            direction = advice.direction,
+                            distanceMeters = 1200.0,
+                            isApproaching = true,
+                            roadEvents = svc?.repository?.roadEvents ?: emptyList()
+                        )
+                        if (current != null && current.hasLaneRecommendation) {
+                            svc?.voiceEngine?.announceHsuehshanTunnel(current, force = true)
+                        }
+                    }
+                }
+                foot.addView(btnVoice)
+            }
+            box.addView(foot)
+        }
+
+        return box
     }
 
     private fun renderNearbyList(s: RadarSnapshot) {
         val host = nearbyListHost ?: return
-        nearbyFreshTv?.text = "路況更新 ${s.lastUpdatedTime}・測速題庫 ${svc?.repository?.lastCameraSyncDateStr ?: "--"}"
+        nearbyFreshTv?.text = "${formatRoadEventsFreshness(s)} · 測速題庫 ${svc?.repository?.lastCameraSyncDateStr ?: "--"}"
         host.removeAllViews()
 
-        // 🚇 國道5號 雪山隧道即時車道分析 (置頂卡片)
-        host.addView(buildHsuehshanTunnelCard())
+        // 國道多隧道即時車道看板（附近無隧道自動收合，點開顯示全部 10 座）
+        host.addView(buildFreewayTunnelBoard(s))
 
         val events = if (nearbyFilter == 2) emptyList() else s.nearbyEvents.filter {
             nearbyFilter == 0 || it.event.severity == EventSeverity.CLOSURE || it.event.severity == EventSeverity.CONSTRUCTION
@@ -1505,7 +1619,8 @@ class MainActivity : AppCompatActivity() {
             alertDrBadge.visibility = View.GONE
             alertProgressTrack.visibility = View.GONE
             idleChip.visibility = View.VISIBLE
-            idleChip.text = if (hasLocationPermission()) "定位已授權・待機" else "尚未開啟定位"
+            val locPrefix = if (hasLocationPermission()) "待機" else "尚未開啟定位"
+            idleChip.text = "$locPrefix · ${formatRoadEventsFreshness(s)}"
             return
         }
 
@@ -1523,14 +1638,26 @@ class MainActivity : AppCompatActivity() {
             alertIconVector.background = AppleMapTheme.roundedRect(pal.blue, dp(14).toFloat())
             alertDist.text = fmtDist(tunnel.distanceToEntranceMeters)
             alertDist.setTextColor(pal.textPrimary)
-            alertType.text = if (tunnel.hasLaneRecommendation) "即將進雪隧 · 建議走${tunnel.recommendedLaneName}" else "雪隧 · ${tunnel.unavailableMessage}"
+            val tunnelShort = if (tunnel.tunnelId == "hsuehshan") "雪隧" else tunnel.tunnelName
+            alertType.text = if (tunnel.hasLaneRecommendation) {
+                "即將進$tunnelShort · 建議走${tunnel.recommendedLaneName}"
+            } else {
+                "$tunnelShort · ${tunnel.unavailableMessage}"
+            }
             alertType.setTextColor(pal.blue)
             val innerSpd = tunnel.innerSpeedKmh?.let { "${it}km/h" } ?: "--"
+            val middleSpd = tunnel.middleSpeedKmh?.let { "${it}km/h" } ?: "--"
             val outerSpd = tunnel.outerSpeedKmh?.let { "${it}km/h" } ?: "--"
-            alertTitle.text = "雪山隧道${tunnel.directionLabel}：${tunnel.reason}"
+            alertTitle.text = "${tunnel.directionLabel}：${tunnel.reason}"
             alertTitle.setTextColor(pal.textPrimary)
             val travel = tunnel.tunnelTravelMin?.let { " ｜ 預估 %.1f 分鐘".format(it) }.orEmpty()
-            alertDesc.text = "內側 $innerSpd ｜ 外側 $outerSpd$travel。雙白線全程禁止變換車道。"
+            val lanesLine = if (tunnel.laneCount >= 3) {
+                "內側 $innerSpd ｜ 中線 $middleSpd ｜ 外側 $outerSpd$travel"
+            } else {
+                "內側 $innerSpd ｜ 外側 $outerSpd$travel"
+            }
+            val ruleNote = if (tunnel.prohibitsLaneChange) "。隧道內禁止變換車道。" else "。"
+            alertDesc.text = "$lanesLine$ruleNote"
             alertDesc.setTextColor(pal.textSecondary)
             if (!tunnel.alertEvent.isNullOrBlank()) {
                 alertSecondary.visibility = View.VISIBLE
@@ -1542,6 +1669,7 @@ class MainActivity : AppCompatActivity() {
             setAlertProgress(((2500.0 - tunnel.distanceToEntranceMeters) / 2180.0).toFloat(), cBlue)
             alertCard.setOnClickListener {
                 tunnelCardDir = tunnel.direction
+                tunnelBoardExpanded = true
                 openPanel(Panel.NEARBY)
             }
             return
@@ -1596,9 +1724,9 @@ class MainActivity : AppCompatActivity() {
             idleChip.visibility = View.VISIBLE
             idleChip.text = when {
                 s.isSimulating -> "模擬行車中"
-                ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED -> "概略定位・警示精度有限"
-                !s.hasLocationFix -> "定位中"
-                else -> "警示監測中"
+                ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED -> "概略定位 · ${formatRoadEventsFreshness(s)}"
+                !s.hasLocationFix -> "定位中 · ${formatRoadEventsFreshness(s)}"
+                else -> "警示監測中 · ${formatRoadEventsFreshness(s)}"
             }
             return
         }
@@ -1853,8 +1981,10 @@ class MainActivity : AppCompatActivity() {
             .setTitle("開始行車")
             .setItems(options) { _, which ->
                 if (which == 1) {
+                    s.requestFreshRoadEventsAsync(force = false)
                     launchWithOverlay(null)
                 } else {
+                    s.requestFreshRoadEventsAsync(force = false)
                     s.startDrivingMode()
                     Toast.makeText(this, "行車模式已啟動：開始測速與路況預警", Toast.LENGTH_SHORT).show()
                 }

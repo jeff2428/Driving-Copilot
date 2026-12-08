@@ -27,6 +27,7 @@ class TaiwanOpenDataRepository(private val context: Context) {
         private const val CACHE_MANIFEST_FILE = "manifest_cache.json"
         private const val CUSTOM_POINTS_FILE = "custom_points.json"
         private const val PREFS_NAME = "roadguard_cloud_prefs"
+        private const val LIVE_EVENTS_DEBOUNCE_MS = 60_000L
         private const val KEY_AUTO_DAILY = "auto_daily_update"
         private const val KEY_GITHUB_REPO = "github_repo_slug"
         const val DEFAULT_REPO = "jeff2428/Driving-Copilot"
@@ -139,6 +140,17 @@ class TaiwanOpenDataRepository(private val context: Context) {
     var lastSyncChannelStr: String = "內建警政署＋警廣圖資"
         private set
 
+    @Volatile
+    var roadEventsSyncState: RoadEventsSyncState = RoadEventsSyncState.OFFLINE_CACHED
+        private set
+
+    @Volatile
+    var roadEventsUpdatedClock: String = "--:--"
+        private set
+
+    @Volatile
+    private var lastLiveEventsAttemptMs: Long = 0L
+
     var autoDailyUpdateEnabled: Boolean
         get() = prefs.getBoolean(KEY_AUTO_DAILY, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_DAILY, value).apply()
@@ -209,6 +221,7 @@ class TaiwanOpenDataRepository(private val context: Context) {
         lastCameraSyncDateStr = batch.optString("date", version)
         lastSyncChannelStr = batch.optString("channel")
         lastSyncTimeStr = batch.optString("eventDate", "來源時間未知")
+        roadEventsUpdatedClock = extractClock(lastSyncTimeStr, roadEventsUpdatedClock)
     }
 
     @Synchronized fun syncAllCloudData(forceCameras: Boolean = true): Pair<Boolean, String> {
@@ -255,6 +268,89 @@ class TaiwanOpenDataRepository(private val context: Context) {
     } catch (_: Exception) { false }
 
     @Synchronized fun refreshLiveRoadEvents(): Boolean = refreshDirect(lastCsv.isEmpty())
+
+    /**
+     * 每次開啟 App、按下「開始行車」或行車每 3 分鐘自動確認最新道路封閉與施工：
+     * 優先直連警廣 OpenData (PBS) 取得當下即時路況；失敗時退回 GitHub CDN 快取。
+     * 內建 60 秒防重複抖動（force = true 時略過防抖）。
+     */
+    @Synchronized
+    fun ensureFreshRoadEvents(force: Boolean = false, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!force && roadEventsSyncState == RoadEventsSyncState.FRESH &&
+            nowMs - lastLiveEventsAttemptMs < LIVE_EVENTS_DEBOUNCE_MS
+        ) {
+            return true
+        }
+        lastLiveEventsAttemptMs = nowMs
+        roadEventsSyncState = RoadEventsSyncState.CHECKING
+
+        val clockFmt = SimpleDateFormat("HH:mm", Locale.TAIWAN).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Taipei")
+        }
+        val dateFmt = SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.TAIWAN).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Taipei")
+        }
+
+        // 1. 第一優先：直連警廣 OpenData 抓取即時施工與封閉
+        val directOk = try {
+            val eventsJson = fetchUrlText(PBS_OPEN_DATA_URL, 10_000)
+            val parsedEvents = parsePbsRoadEventsJson(eventsJson)
+            val now = Date(nowMs)
+            synchronized(pointLock) {
+                roadData = RoadData(
+                    roadData.cameras,
+                    CopyOnWriteArrayList(customRoadEvents + parsedEvents + roadEvents.filter { it.uid.startsWith("SIM-") })
+                )
+            }
+            lastSyncTimeStr = dateFmt.format(now)
+            roadEventsUpdatedClock = clockFmt.format(now)
+            lastSyncChannelStr = "警廣即時 OpenData"
+            roadEventsSyncState = RoadEventsSyncState.FRESH
+            true
+        } catch (_: Exception) {
+            false
+        }
+        if (directOk) return true
+
+        // 2. 退路：嘗試 GitHub CDN 雲端快取
+        val slug = githubRepoSlug.trim().removePrefix("https://github.com/").trim('/')
+        if (slug.contains("/")) {
+            for (base in listOf(
+                "https://cdn.jsdelivr.net/gh/$slug@main/cloud_data",
+                "https://raw.githubusercontent.com/$slug/main/cloud_data"
+            )) {
+                try {
+                    val manifest = JSONObject(fetchUrlText("$base/manifest.json", 8_000))
+                    val eventsJson = fetchUrlText("$base/taiwan_road_events_latest.json", 12_000)
+                    val parsedEvents = parsePbsRoadEventsJson(eventsJson)
+                    synchronized(pointLock) {
+                        roadData = RoadData(
+                            roadData.cameras,
+                            CopyOnWriteArrayList(customRoadEvents + parsedEvents + roadEvents.filter { it.uid.startsWith("SIM-") })
+                        )
+                    }
+                    val eventDate = manifest.optString("eventsFetchedAt", manifest.optString("updatedAt", ""))
+                    lastSyncTimeStr = eventDate.ifBlank { dateFmt.format(Date(nowMs)) }
+                    roadEventsUpdatedClock = extractClock(lastSyncTimeStr, clockFmt.format(Date(nowMs)))
+                    lastSyncChannelStr = "GitHub CDN 備援"
+                    roadEventsSyncState = RoadEventsSyncState.FRESH
+                    return true
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        roadEventsSyncState = RoadEventsSyncState.OFFLINE_CACHED
+        if (roadEventsUpdatedClock == "--:--") {
+            roadEventsUpdatedClock = extractClock(lastSyncTimeStr, "--:--")
+        }
+        return false
+    }
+
+    private fun extractClock(dateStr: String, fallback: String): String {
+        val m = Regex("(\\d{2}:\\d{2})").find(dateStr)
+        return m?.groupValues?.get(1) ?: fallback
+    }
 
     private fun fetchUrlText(urlStr: String, timeoutMs: Int): String {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {

@@ -43,7 +43,7 @@ internal class HsuehshanTunnelEngine {
             get() = SimpleDateFormat("HH:mm:ss", Locale.TAIWAN).format(Date(earliestLegalExitTimeMs))
     }
 
-    private var activeDirection: String? = null
+    private var activeTunnelKey: String? = null
     private var initialRecommendedLane: String? = null
     private var initialTravelDiffSec: Double = 0.0
     private var lastAnnouncedStage: ApproachStage = ApproachStage.NONE
@@ -66,8 +66,9 @@ internal class HsuehshanTunnelEngine {
             else -> return null
         }
 
-        if (activeDirection != advice.direction) {
-            activeDirection = advice.direction
+        val tunnelKey = "${advice.tunnelId}:${advice.direction}"
+        if (activeTunnelKey != tunnelKey) {
+            activeTunnelKey = tunnelKey
             initialRecommendedLane = null
             initialTravelDiffSec = 0.0
             lastAnnouncedStage = ApproachStage.NONE
@@ -75,6 +76,11 @@ internal class HsuehshanTunnelEngine {
 
         if (stage == lastAnnouncedStage) return null
         if (stage == ApproachStage.CONFIRM && lastAnnouncedStage == ApproachStage.CONFIRM) return null
+
+        // 非雪山隧道（其餘 9 座國道中長隧道）：採用 FreewayTunnelRepository 已計算好的動態門檻（2~3 車道 + 警廣單車道事故融合）
+        if (advice.tunnelId != "hsuehshan") {
+            return evaluateGeneralFreewayTunnel(advice, stage)
+        }
 
         val valid = advice.observationStatus == TunnelObservationStatus.VALID &&
             advice.innerSpeedKmh != null && advice.outerSpeedKmh != null &&
@@ -270,8 +276,95 @@ internal class HsuehshanTunnelEngine {
         )
     }
 
+    private fun evaluateGeneralFreewayTunnel(
+        advice: HsuehshanAdvice,
+        stage: ApproachStage
+    ): LaneDecision {
+        lastAnnouncedStage = stage
+        val laneDisplay = when (advice.recommendedLane) {
+            "inner" -> "內側車道"
+            "middle" -> "中線車道"
+            "outer" -> "外側車道"
+            else -> ""
+        }
+        val hasIncident = !advice.alertEvent.isNullOrBlank()
+
+        if (advice.observationStatus != TunnelObservationStatus.VALID) {
+            val fallbackText = if (stage == ApproachStage.INITIAL && advice.prohibitsLaneChange) {
+                "前方${advice.tunnelName}禁止變換車道，請依序行駛。"
+            } else {
+                ""
+            }
+            return LaneDecision(
+                stage = stage,
+                shouldSpeak = fallbackText.isNotBlank(),
+                speechText = fallbackText,
+                recommendedLane = "",
+                exitInterchangeNote = null
+            )
+        }
+
+        if (stage == ApproachStage.INITIAL) {
+            initialRecommendedLane = advice.recommendedLane
+            if (laneDisplay.isBlank()) {
+                val sameMsg = if (advice.prohibitsLaneChange) {
+                    "前方${advice.tunnelName}各車道車速相當，禁止變換車道，請依序行駛。"
+                } else {
+                    ""
+                }
+                return LaneDecision(
+                    stage = stage,
+                    shouldSpeak = sameMsg.isNotBlank(),
+                    speechText = sameMsg,
+                    recommendedLane = "",
+                    exitInterchangeNote = null
+                )
+            }
+            val msg = buildString {
+                append("即將進入${advice.directionLabel}，目前${laneDisplay}較順暢，建議行駛${laneDisplay}。")
+                if (hasIncident) append("注意：${advice.alertEvent}。")
+                if (advice.prohibitsLaneChange) append("隧道內禁止變換車道。")
+            }
+            return LaneDecision(
+                stage = stage,
+                shouldSpeak = true,
+                speechText = msg,
+                recommendedLane = advice.recommendedLane,
+                exitInterchangeNote = null
+            )
+        }
+
+        // CONFIRM (500 m)
+        val prevLane = initialRecommendedLane
+        if (prevLane.isNullOrBlank()) {
+            return LaneDecision(stage, false, "", "", null)
+        }
+        val finalLane = if (hasIncident && advice.recommendedLane.isNotBlank()) advice.recommendedLane else prevLane
+        val finalLaneName = when (finalLane) {
+            "inner" -> "內側車道"
+            "middle" -> "中線車道"
+            "outer" -> "外側車道"
+            else -> ""
+        }
+        if (finalLaneName.isBlank()) {
+            return LaneDecision(stage, false, "", "", null)
+        }
+        val msg = if (finalLane != prevLane) {
+            "隧道車流變化，改建議行駛${finalLaneName}。"
+        } else {
+            "即將進入${advice.tunnelName}，請維持${finalLaneName}行駛。"
+        }
+        return LaneDecision(
+            stage = stage,
+            shouldSpeak = true,
+            speechText = msg,
+            recommendedLane = finalLane,
+            exitInterchangeNote = null
+        )
+    }
+
     fun resetApproach() {
-        activeDirection = null
+        activeTunnelKey = null
         initialRecommendedLane = null
         initialTravelDiffSec = 0.0
         lastAnnouncedStage = ApproachStage.NONE

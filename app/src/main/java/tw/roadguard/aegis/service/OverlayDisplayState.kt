@@ -100,10 +100,20 @@ internal object OverlayStateEvaluator {
                 }
             }
             isTunnelAlert -> {
-                speedLimitText = "90"
-                val chosenSpeed = if (tunnel?.recommendedLane == "inner") tunnel.innerSpeedKmh else tunnel?.outerSpeedKmh
+                speedLimitText = if (tunnel?.tunnelId == "hsuehshan") "90" else null
+                val chosenSpeed = when (tunnel?.recommendedLane) {
+                    "inner" -> tunnel.innerSpeedKmh
+                    "middle" -> tunnel.middleSpeedKmh
+                    "outer" -> tunnel.outerSpeedKmh
+                    else -> null
+                }
                 val speedStr = if (chosenSpeed != null && chosenSpeed > 0) " (${chosenSpeed}km/h)" else ""
-                cameraTitleText = if (tunnel?.hasLaneRecommendation == true) "建議走${tunnel.recommendedLaneName}$speedStr" else "雪隧 · ${tunnel?.unavailableMessage ?: "暫無即時資料"}"
+                val tunnelShort = if (tunnel?.tunnelId == "hsuehshan") "雪隧" else (tunnel?.tunnelName ?: "隧道")
+                cameraTitleText = if (tunnel?.hasLaneRecommendation == true) {
+                    "建議走${tunnel.recommendedLaneName}$speedStr"
+                } else {
+                    "$tunnelShort · ${tunnel?.unavailableMessage ?: "暫無即時資料"}"
+                }
                 progressFraction = ((2500.0 - tunnel!!.distanceToEntranceMeters) / 2180.0).toFloat().coerceIn(0.05f, 1.0f)
             }
             isOverspeed -> {
@@ -119,7 +129,9 @@ internal object OverlayStateEvaluator {
         when {
             isTunnelAlert -> {
                 val distM = tunnel!!.distanceToEntranceMeters.roundToInt()
-                roadAlertText = "距雪隧洞口 ${distM}m · 全程禁換車道"
+                val tunnelShort = if (tunnel.tunnelId == "hsuehshan") "雪隧" else tunnel.tunnelName
+                val ruleText = if (tunnel.prohibitsLaneChange) "全程禁換車道" else "請依車道車流行駛"
+                roadAlertText = "距${tunnelShort}洞口 ${distM}m · $ruleText"
                 roadAlertColorHex = "#007AFF"
             }
             isRoadEventAlert -> {

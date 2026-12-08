@@ -31,6 +31,8 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import tw.roadguard.aegis.data.FreewayTunnelRegistry
+import tw.roadguard.aegis.data.FreewayTunnelRepository
 import tw.roadguard.aegis.data.TaiwanOpenDataRepository
 import tw.roadguard.aegis.model.*
 import tw.roadguard.aegis.ui.MainActivity
@@ -270,15 +272,35 @@ class RoadGuardService : Service(), LocationListener, SensorEventListener {
     var latestSnapshot: RadarSnapshot = RadarSnapshot()
         private set
 
+    private val isCheckingRoadEvents = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * 主動確認即時道路封閉與施工（直連警廣 OpenData 優先，失敗退回 GitHub CDN），
+     * 並同步刷新國道隧道即時車道快取。
+     */
+    fun requestFreshRoadEventsAsync(force: Boolean = false) {
+        FreewayTunnelRepository.shared.refreshAsync(force = force)
+        if (!isCheckingRoadEvents.compareAndSet(false, true)) return
+        Thread {
+            try {
+                // 先推播 CHECKING 狀態讓 UI 顯示「正在確認即時路況…」
+                if (force || repository.roadEventsSyncState != RoadEventsSyncState.FRESH) {
+                    mainHandler.post { recomputeRadarState() }
+                }
+                repository.ensureFreshRoadEvents(force = force)
+            } finally {
+                isCheckingRoadEvents.set(false)
+                mainHandler.post { recomputeRadarState() }
+            }
+        }.start()
+    }
+
     private val periodicSyncRunnable = object : Runnable {
         override fun run() {
-            if (repository.autoDailyUpdateEnabled) {
-                Thread {
-                    repository.refreshLiveRoadEvents()
-                    mainHandler.post { recomputeRadarState() }
-                }.start()
+            if (isDrivingActive || repository.autoDailyUpdateEnabled) {
+                requestFreshRoadEventsAsync(force = false)
             }
-            mainHandler.postDelayed(this, 60_000L)
+            mainHandler.postDelayed(this, 180_000L)
         }
     }
 
@@ -315,13 +337,15 @@ class RoadGuardService : Service(), LocationListener, SensorEventListener {
         Thread {
             repository.initializeFromLocalAssets()
             mainHandler.post { recomputeRadarState() }
+            // 每次冷啟動立即直連確認最新道路封閉與施工，並預熱國道隧道即時車道
+            requestFreshRoadEventsAsync(force = true)
             if (repository.autoDailyUpdateEnabled) {
                 repository.syncAllCloudData(forceCameras = false)
                 mainHandler.post { recomputeRadarState() }
             }
         }.start()
 
-        mainHandler.postDelayed(periodicSyncRunnable, 60_000L)
+        mainHandler.postDelayed(periodicSyncRunnable, 180_000L)
     }
 
     private val btDisconnectStopRunnable = Runnable {
@@ -340,6 +364,7 @@ class RoadGuardService : Service(), LocationListener, SensorEventListener {
         if (!startForegroundNotification()) return START_NOT_STICKY
         if (intent?.action == ACTION_BT_AUTO_START) {
             isDrivingActive = true
+            requestFreshRoadEventsAsync(force = false)
             if (Settings.canDrawOverlays(this)) {
                 showFloatingOverlay()
             }
@@ -1156,18 +1181,49 @@ class RoadGuardService : Service(), LocationListener, SensorEventListener {
                 (GeoUtils.angleDiff(currentBearingDeg.toDouble(), 320.0) <= 55.0 ||
                         GeoUtils.angleDiff(currentBearingDeg.toDouble(), 345.0) <= 50.0)
 
+        val otherTunnelMatch = if (!insideHsuehshan && !isApproachingSouth && !isApproachingNorth) {
+            FreewayTunnelRegistry.findApproaching(currentLat, currentLng, currentBearingDeg, maxDistMeters = 2200.0)
+                ?.takeIf { it.tunnel.id != "hsuehshan" && it.distanceMeters >= 250.0 }
+        } else {
+            null
+        }
+
         val tunnelAdvice: HsuehshanAdvice? = when {
             isApproachingSouth -> {
-                tw.roadguard.aegis.data.HsuehshanTunnelClient.getAdvice("S", distToSouthEntrance, isApproaching = true)
+                FreewayTunnelRepository.shared.refreshAsync(force = false)
+                FreewayTunnelRepository.shared.getAdvice(
+                    tunnelId = "hsuehshan",
+                    direction = "S",
+                    distanceMeters = distToSouthEntrance,
+                    isApproaching = true,
+                    roadEvents = data.roadEvents
+                )
             }
             isApproachingNorth -> {
-                tw.roadguard.aegis.data.HsuehshanTunnelClient.getAdvice("N", distToNorthEntrance, isApproaching = true)
+                FreewayTunnelRepository.shared.refreshAsync(force = false)
+                FreewayTunnelRepository.shared.getAdvice(
+                    tunnelId = "hsuehshan",
+                    direction = "N",
+                    distanceMeters = distToNorthEntrance,
+                    isApproaching = true,
+                    roadEvents = data.roadEvents
+                )
+            }
+            otherTunnelMatch != null -> {
+                FreewayTunnelRepository.shared.refreshAsync(force = false)
+                FreewayTunnelRepository.shared.getAdvice(
+                    tunnelId = otherTunnelMatch.tunnel.id,
+                    direction = otherTunnelMatch.entrance.direction,
+                    distanceMeters = otherTunnelMatch.distanceMeters,
+                    isApproaching = true,
+                    roadEvents = data.roadEvents
+                )
             }
             else -> null
         }
 
         if (canAlert && tunnelAdvice != null && tunnelAdvice.isApproachingEntrance) {
-            val distToEntrance = if (tunnelAdvice.direction == "S") distToSouthEntrance else distToNorthEntrance
+            val distToEntrance = tunnelAdvice.distanceToEntranceMeters
             val decision = hsuehshanEngine.evaluateApproach(tunnelAdvice, distToEntrance)
             if (decision != null) {
                 if (decision.recommendedLane.isNotBlank()) {
@@ -1228,7 +1284,9 @@ class RoadGuardService : Service(), LocationListener, SensorEventListener {
             currentRoadLevel = effectiveRoadLevel,
             displayBearingDeg = displayBearing,
             barometricDeltaMeters = barometerTracker.currentDeltaMeters(),
-            elevationHint = barometerHint
+            elevationHint = barometerHint,
+            roadEventsSyncState = repository.roadEventsSyncState,
+            roadEventsUpdatedClock = repository.roadEventsUpdatedClock
         )
         publishSnapshot(snapshot)
     }

@@ -108,12 +108,14 @@ data class ScoredRoadEvent(
 
 enum class TunnelObservationStatus { VALID, STALE, UNAVAILABLE }
 
+enum class RoadEventsSyncState { CHECKING, FRESH, OFFLINE_CACHED }
+
 data class HsuehshanAdvice(
-    val direction: String = "S", // "S" (南下往宜蘭) or "N" (北上往台北)
+    val direction: String = "S", // "S" (南下/東行) or "N" (北上/西行)
     val directionLabel: String = "南下 (往宜蘭)",
     val towards: String = "往宜蘭",
     val distanceToEntranceMeters: Double = 0.0,
-    val recommendedLane: String = "", // "inner" or "outer"
+    val recommendedLane: String = "", // "inner", "middle", or "outer"
     val recommendedLaneName: String = "",
     val recommendedLaneSide: String = "",
     val reason: String = "請依現場指示行駛",
@@ -126,10 +128,16 @@ data class HsuehshanAdvice(
     val alertEvent: String? = null,
     val isApproachingEntrance: Boolean = false,
     val dataTime: String = "--:--",
-    val observationStatus: TunnelObservationStatus = TunnelObservationStatus.UNAVAILABLE
+    val observationStatus: TunnelObservationStatus = TunnelObservationStatus.UNAVAILABLE,
+    val tunnelId: String = "hsuehshan",
+    val tunnelName: String = "雪山隧道",
+    val laneCount: Int = 2,
+    val middleSpeedKmh: Int? = null,
+    val prohibitsLaneChange: Boolean = true,
+    val dataSourceLabel: String = "雪隧即時 API"
 ) {
     val hasLaneRecommendation: Boolean get() = observationStatus == TunnelObservationStatus.VALID &&
-        (recommendedLane == "inner" || recommendedLane == "outer")
+        (recommendedLane == "inner" || recommendedLane == "middle" || recommendedLane == "outer")
     val unavailableMessage: String get() = if (observationStatus == TunnelObservationStatus.STALE) "即時資料已過期" else "暫無即時資料"
 }
 
@@ -166,7 +174,9 @@ data class RadarSnapshot(
     val currentRoadLevel: RoadLevel = RoadLevel.UNKNOWN,
     val displayBearingDeg: Float = bearingDeg,
     val barometricDeltaMeters: Float? = null,
-    val elevationHint: RoadLevel = RoadLevel.UNKNOWN
+    val elevationHint: RoadLevel = RoadLevel.UNKNOWN,
+    val roadEventsSyncState: RoadEventsSyncState = RoadEventsSyncState.OFFLINE_CACHED,
+    val roadEventsUpdatedClock: String = "--:--"
 ) {
     val displayedSpeedKmh: Int?
         get() = speedKmh.takeIf { isSimulating || isDeadReckoning || (hasLocationFix && hasMeasuredSpeed) }
