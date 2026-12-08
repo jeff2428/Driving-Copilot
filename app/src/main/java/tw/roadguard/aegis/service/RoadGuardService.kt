@@ -13,6 +13,10 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -35,7 +39,7 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-class RoadGuardService : Service(), LocationListener {
+class RoadGuardService : Service(), LocationListener, SensorEventListener {
 
     companion object {
         const val ACTION_BT_AUTO_START = "tw.roadguard.aegis.ACTION_BT_AUTO_START"
@@ -209,6 +213,11 @@ class RoadGuardService : Service(), LocationListener {
     private val lockTracker = CameraLockTracker()
     private val overspeedDebouncer = OverspeedDebouncer(3_000L)
     private val hsuehshanEngine = HsuehshanTunnelEngine()
+    private val headingFusion = HeadingFusionEngine()
+    private val barometerTracker = BarometerElevationTracker()
+    private var sensorManager: SensorManager? = null
+    private var lastCompassPublishMs: Long = 0L
+    private var lastPublishedDisplayBearing: Float = 0f
     private var wasInsideHsuehshan: Boolean = false
     private var prevSpeedForBrakeKmh: Int = 0
     private var lastTunnelRecommendedLane: String = "inner"
@@ -292,6 +301,16 @@ class RoadGuardService : Service(), LocationListener {
         tripTraceRecorder = TripTraceRecorder(this)
         locationManager = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        try {
+            sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let {
+                sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+            }
+            sensorManager?.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let {
+                sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
+            }
+        } catch (_: Throwable) {
+        }
 
         Thread {
             repository.initializeFromLocalAssets()
@@ -735,6 +754,8 @@ class RoadGuardService : Service(), LocationListener {
         val canAlert = isDrivingActive || isSimulating
         val insideHsuehshan = GeoUtils.isInsideHsuehshanTunnel(currentLat, currentLng)
         val matchedOsmRoad = repository.osmTiles.matchCurrentRoad(currentLat, currentLng, currentBearingDeg)
+        val barometerHint = barometerTracker.currentHint()
+        val effectiveRoadLevel = matchedOsmRoad?.roadLevel?.takeIf { it != RoadLevel.UNKNOWN } ?: barometerHint
 
         // 「不重複提醒」記憶到期（10 分鐘或離開 2 公里）時，同步清除該測速點的語音階段記憶
         lockTracker.expireMemory(now, currentLat, currentLng) { id ->
@@ -823,7 +844,7 @@ class RoadGuardService : Service(), LocationListener {
             }
             if (cam.type == CameraType.HOTSPOT && !voiceEngine.isHotspotAlertEnabled) continue
             val isLockedCam = lockTracker.isLocked(cam.id)
-            if (!isLockedCam && CameraAlertPolicy.shouldSuppressByRoadLevel(matchedOsmRoad?.roadLevel, cam.roadLevel)) continue
+            if (!isLockedCam && CameraAlertPolicy.shouldSuppressByRoadLevel(effectiveRoadLevel, cam.roadLevel)) continue
 
             if (dLat > 0.035 || dLng > 0.035) continue
 
@@ -1166,12 +1187,20 @@ class RoadGuardService : Service(), LocationListener {
             (hybridPos.maxPosM / hybridPos.tunnelLengthMeters).toFloat().coerceIn(0f, 1f)
         } else 0f
 
+        val displayBearing = headingFusion.resolveDisplayBearing(
+            gpsBearingDeg = currentBearingDeg,
+            speedKmh = currentSpeedKmh,
+            hasGpsBearing = hasValidBearing,
+            isSimulating = isSimulating
+        )
+        lastPublishedDisplayBearing = displayBearing
+
         val snapshot = RadarSnapshot(
             lat = currentLat,
             lng = currentLng,
             speedKmh = currentSpeedKmh,
             bearingDeg = currentBearingDeg,
-            bearingLabel = GeoUtils.compassLabel(currentBearingDeg),
+            bearingLabel = GeoUtils.compassLabel(displayBearing),
             isDrivingActive = isDrivingActive,
             isSimulating = isSimulating,
             simRouteName = simRouteName,
@@ -1196,7 +1225,10 @@ class RoadGuardService : Service(), LocationListener {
             hasLocationFix = lastLocationElapsedMs?.let { android.os.SystemClock.elapsedRealtime() - it <= 10_000 } == true,
             hasMeasuredSpeed = hasMeasuredSpeed,
             osmRoadSpeedLimitKmh = matchedOsmRoad?.maxspeedKmh,
-            currentRoadLevel = matchedOsmRoad?.roadLevel ?: RoadLevel.UNKNOWN
+            currentRoadLevel = effectiveRoadLevel,
+            displayBearingDeg = displayBearing,
+            barometricDeltaMeters = barometerTracker.currentDeltaMeters(),
+            elevationHint = barometerHint
         )
         publishSnapshot(snapshot)
     }
@@ -1637,9 +1669,49 @@ class RoadGuardService : Service(), LocationListener {
         }
     }
 
+    override fun onSensorChanged(event: SensorEvent?) {
+        event ?: return
+        when (event.sensor.type) {
+            Sensor.TYPE_ROTATION_VECTOR -> {
+                val rotMatrix = FloatArray(9)
+                val orientation = FloatArray(3)
+                SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
+                SensorManager.getOrientation(rotMatrix, orientation)
+                val azimuthDeg = Math.toDegrees(orientation[0].toDouble()).toFloat()
+                val smoothed = headingFusion.onCompassReading(azimuthDeg)
+                if (!isSimulating && currentSpeedKmh < HeadingFusionEngine.SPEED_SWITCH_KMH) {
+                    val nowMs = SystemClock.elapsedRealtime()
+                    if (nowMs - lastCompassPublishMs >= 120L &&
+                        HeadingFusionEngine.angleDelta(smoothed, lastPublishedDisplayBearing) >= 3.0f
+                    ) {
+                        lastCompassPublishMs = nowMs
+                        lastPublishedDisplayBearing = smoothed
+                        val updated = latestSnapshot.copy(
+                            displayBearingDeg = smoothed,
+                            bearingLabel = GeoUtils.compassLabel(smoothed)
+                        )
+                        publishSnapshot(updated)
+                    }
+                }
+            }
+            Sensor.TYPE_PRESSURE -> {
+                val hPa = event.values.firstOrNull() ?: return
+                val alt = SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, hPa)
+                val insideTunnel = GeoUtils.isInsideHsuehshanTunnel(currentLat, currentLng)
+                barometerTracker.onAltitudeSample(alt, System.currentTimeMillis(), insideTunnel)
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
     override fun onDestroy() {
         hideFloatingOverlay()
         mainHandler.removeCallbacksAndMessages(null)
+        try {
+            sensorManager?.unregisterListener(this)
+        } catch (_: Throwable) {
+        }
         try {
             locationManager?.removeUpdates(this)
         } catch (_: Exception) {

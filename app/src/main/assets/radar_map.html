@@ -6,8 +6,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <style>/*LEAFLET_CSS*/</style>
 <style>
-  html, body, #map { margin:0; padding:0; width:100%; height:100%; background:#F2F2F7; overflow:hidden;
+  html, body { margin:0; padding:0; width:100%; height:100%; background:#F2F2F7; overflow:hidden;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Noto Sans TC", "PingFang TC", sans-serif; }
+  #map { position:absolute; inset:0; width:100%; height:100%; background:#F2F2F7;
+    transform-origin: 50% 50%; transition: transform .22s ease-out; }
+  body.heading-up #map { width:150%; height:150%; left:-25%; top:-25%; }
+  body.heading-up .leaflet-bottom.leaflet-right { display:none; }
   body .leaflet-tile-pane { filter: saturate(0.75) brightness(1.03) contrast(0.95); }
   body.night, body.night #map { background:#000000; }
   /* 夜間模式：Apple Maps 深碳黑低干擾調色 */
@@ -19,20 +23,22 @@
 
   .cam { width:24px; height:24px; border-radius:50%; background:#FFFFFF; border:2.5px solid #FF3B30;
     color:#1C1C1E; font:700 10px/19px -apple-system,sans-serif; text-align:center; box-sizing:border-box;
-    box-shadow:0 2px 6px rgba(0,0,0,.22); transition: transform .25s ease-out; font-variant-numeric: tabular-nums; }
+    box-shadow:0 2px 6px rgba(0,0,0,.22); transition: transform .25s ease-out; font-variant-numeric: tabular-nums;
+    transform: rotate(var(--map-counter-rot, 0deg)); }
   .cam.interval { border-color:#AF52DE; }
   .cam.hotspot { border-color:#FF9500; background:#FFF7ED; color:#9A3412; font-weight:800; }
-  .cam.hot { transform:scale(1.38); box-shadow:0 0 0 5px rgba(255,59,48,.28); z-index:1200 !important; }
-  .cam.hotspot.hot { transform:scale(1.38); box-shadow:0 0 0 5px rgba(255,149,0,.32); z-index:1200 !important; }
+  .cam.hot { transform: rotate(var(--map-counter-rot, 0deg)) scale(1.38); box-shadow:0 0 0 5px rgba(255,59,48,.28); z-index:1200 !important; }
+  .cam.hotspot.hot { transform: rotate(var(--map-counter-rot, 0deg)) scale(1.38); box-shadow:0 0 0 5px rgba(255,149,0,.32); z-index:1200 !important; }
 
   .ev { width:26px; height:26px; border-radius:8px; color:#FFFFFF; display:flex; align-items:center; justify-content:center;
-    box-shadow:0 2px 8px rgba(0,0,0,.28); border:2px solid #FFFFFF; box-sizing:border-box; transition: transform .25s ease-out; }
+    box-shadow:0 2px 8px rgba(0,0,0,.28); border:2px solid #FFFFFF; box-sizing:border-box; transition: transform .25s ease-out;
+    transform: rotate(var(--map-counter-rot, 0deg)); }
   .ev svg { width:14px; height:14px; display:block; }
   .ev.CLOSURE { background:#FF3B30; }
   .ev.CONSTRUCTION { background:#FF9500; }
   .ev.HAZARD { background:#AF52DE; }
   .ev.CONGESTION { background:#8E8E93; }
-  .ev.hot { transform:scale(1.32); box-shadow:0 0 0 5px rgba(255,149,0,.32); z-index:1200 !important; }
+  .ev.hot { transform: rotate(var(--map-counter-rot, 0deg)) scale(1.32); box-shadow:0 0 0 5px rgba(255,149,0,.32); z-index:1200 !important; }
 
   .me { width:40px; height:40px; position:relative; }
   .me svg {
@@ -66,7 +72,7 @@
 <script>
   var map, tiles, meMarker, radarBeam;
   var camMarkers = {}, evMarkers = {};
-  var follow = true, lastZoomSpeedBand = -1;
+  var follow = true, headingUp = false, lastZoomSpeedBand = -1, lastBearing = 0;
 
   var NLSC = 'https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}';
   var OSM  = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
@@ -126,6 +132,26 @@
     document.body.classList.toggle('night', !!on);
   };
 
+  function applyMapRotation(bearing) {
+    var mapEl = document.getElementById('map');
+    if (!mapEl) return;
+    if (headingUp && follow) {
+      mapEl.style.transform = 'rotate(' + (-bearing) + 'deg)';
+      document.documentElement.style.setProperty('--map-counter-rot', bearing + 'deg');
+    } else {
+      mapEl.style.transform = 'rotate(0deg)';
+      document.documentElement.style.setProperty('--map-counter-rot', '0deg');
+    }
+  }
+
+  window.setHeadingUp = function (on) {
+    init();
+    headingUp = !!on;
+    document.body.classList.toggle('heading-up', headingUp);
+    if (map) map.invalidateSize();
+    applyMapRotation(lastBearing);
+  };
+
   window.recenter = function () {
     init(); follow = true; lastZoomSpeedBand = -1;
     if (meMarker) {
@@ -133,6 +159,7 @@
       var target = getFollowCenter(meMarker.getLatLng(), z);
       map.setView(target, z, { animate:true });
     }
+    applyMapRotation(lastBearing);
     notify('onFollowChanged', true);
   };
 
@@ -223,14 +250,17 @@
   window.updateRadarMap = function (p) {
     init(); if (!map) return;
     var ll = [p.lat, p.lng];
+    var b = p.bearing || 0;
+    lastBearing = b;
 
     if (!meMarker) {
-      meMarker = L.marker(ll, { icon: meIcon(p.bearing || 0), zIndexOffset: 2000, interactive:false }).addTo(map);
+      meMarker = L.marker(ll, { icon: meIcon(b), zIndexOffset: 2000, interactive:false }).addTo(map);
     } else {
       meMarker.setLatLng(ll);
       var svg = meMarker.getElement() && meMarker.getElement().querySelector('svg');
-      if (svg) svg.style.transform = 'rotate(' + (p.bearing || 0) + 'deg)';
+      if (svg) svg.style.transform = 'rotate(' + b + 'deg)';
     }
+    applyMapRotation(b);
 
     var hasLockedTarget = false;
     var cams = p.cameras || [];

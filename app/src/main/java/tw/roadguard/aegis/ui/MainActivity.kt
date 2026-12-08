@@ -79,6 +79,7 @@ class MainActivity : AppCompatActivity() {
     private var panel = Panel.NONE
     private var mapModePref = 0 // 0=自動 1=白天 2=夜間
     private var following = true
+    private var headingUp = false
     private var mapReady = false
     private var hudMirrored = false
     private var nearbyFilter = 0 // 0=全部 1=封閉施工 2=測速
@@ -599,10 +600,14 @@ class MainActivity : AppCompatActivity() {
         }
         fabNight = fabIconBtn(tw.roadguard.aegis.R.drawable.ic_apple_moon, "切換日夜模式") { cycleMapMode() }
         fabVoice = fabIconBtn(tw.roadguard.aegis.R.drawable.ic_apple_speaker_on, "切換語音") { toggleVoice() }
-        fabRecenter = fabIconBtn(tw.roadguard.aegis.R.drawable.ic_apple_location, "回到車頭位置") {
-            following = true
-            if (mapReady) webView.evaluateJavascript("window.recenter();", null)
-            styleRecenterFab()
+        fabRecenter = fabIconBtn(tw.roadguard.aegis.R.drawable.ic_apple_location, "回到車頭／切換車頭朝上") {
+            if (!following) {
+                following = true
+                if (mapReady) webView.evaluateJavascript("window.recenter();", null)
+                styleRecenterFab()
+            } else {
+                toggleHeadingUp()
+            }
         }
         val sep0 = View(this).apply { setBackgroundColor(pal.separator) }
         val sep1 = View(this).apply { setBackgroundColor(pal.separator) }
@@ -674,6 +679,7 @@ class MainActivity : AppCompatActivity() {
             background = AppleMapTheme.roundedRect(pal.glassSurface, dp(12).toFloat(), pal.glassBorder, 1)
             setPadding(dp(10), dp(3), dp(10), dp(3))
             elevation = dp(4).toFloat()
+            setOnClickListener { toggleHeadingUp() }
         }
         wrapper.addView(compassTv, lp(WRAP, WRAP).apply { topMargin = dp(4) })
         return wrapper
@@ -1422,7 +1428,9 @@ class MainActivity : AppCompatActivity() {
     private fun render(s: RadarSnapshot) {
         // 時速表與方位角（僅在行車狀態且超速時才亮紅圈警示）
         speedTv.text = s.displayedSpeedKmh?.toString() ?: "—"
-        compassTv.text = if (s.isDeadReckoning) "隧道推估" else "${s.bearingLabel} ${s.bearingDeg.roundToInt()}°"
+        val modeTag = if (headingUp) " · 車頭朝上" else ""
+        compassTv.text = if (s.isDeadReckoning) "隧道推估" else "${s.bearingLabel} ${s.displayBearingDeg.roundToInt()}°$modeTag"
+        compassTv.setTextColor(if (headingUp) pal.blue else pal.textSecondary)
         val activeDriving = s.isDrivingActive || s.isSimulating
         val parkedControls = if (activeDriving) View.GONE else View.VISIBLE
         simulationButton.visibility = parkedControls
@@ -1475,7 +1483,7 @@ class MainActivity : AppCompatActivity() {
         renderAlert(s)
 
         val now = System.currentTimeMillis()
-        if (now - lastMapPush > 1000) { lastMapPush = now; pushMap(s) }
+        if (now - lastMapPush > 140) { lastMapPush = now; pushMap(s) }
         if (panel == Panel.NEARBY && now - lastListBuild > 2500) { lastListBuild = now; renderNearbyList(s) }
     }
 
@@ -1696,7 +1704,7 @@ class MainActivity : AppCompatActivity() {
                 "%.5f,%.5f,%d,%d,%s,%s,%d,%d",
                 s.lat,
                 s.lng,
-                s.bearingDeg.roundToInt(),
+                s.displayBearingDeg.roundToInt(),
                 s.speedKmh,
                 hotCam ?: "",
                 hotEv ?: "",
@@ -1727,7 +1735,7 @@ class MainActivity : AppCompatActivity() {
                 })
             }
             val p = JSONObject().apply {
-                put("lat", s.lat); put("lng", s.lng); put("bearing", s.bearingDeg.toDouble()); put("speed", s.speedKmh)
+                put("lat", s.lat); put("lng", s.lng); put("bearing", s.displayBearingDeg.toDouble()); put("speed", s.speedKmh)
                 put("cameras", cams); put("events", evs)
             }
             webView.evaluateJavascript("window.updateRadarMap($p);", null)
@@ -1795,6 +1803,18 @@ class MainActivity : AppCompatActivity() {
         )
         fabVoice.setColorFilter(if (on) pal.textPrimary else pal.red)
         fabVoice.contentDescription = if (on) "語音已開啟，點兩下靜音" else "語音已靜音，點兩下開啟"
+    }
+
+    private fun toggleHeadingUp() {
+        headingUp = !headingUp
+        if (!following && headingUp) {
+            following = true
+            if (mapReady) webView.evaluateJavascript("window.recenter();", null)
+        }
+        if (mapReady) webView.evaluateJavascript("window.setHeadingUp($headingUp);", null)
+        styleRecenterFab()
+        svc?.latestSnapshot?.let { render(it) }
+        Toast.makeText(this, if (headingUp) "地圖：車頭朝上（跟隨旋轉）" else "地圖：正北朝上", Toast.LENGTH_SHORT).show()
     }
 
     private fun styleRecenterFab() {

@@ -163,7 +163,10 @@ data class RadarSnapshot(
     val hasLocationFix: Boolean = false,
     val hasMeasuredSpeed: Boolean = false,
     val osmRoadSpeedLimitKmh: Int? = null,
-    val currentRoadLevel: RoadLevel = RoadLevel.UNKNOWN
+    val currentRoadLevel: RoadLevel = RoadLevel.UNKNOWN,
+    val displayBearingDeg: Float = bearingDeg,
+    val barometricDeltaMeters: Float? = null,
+    val elevationHint: RoadLevel = RoadLevel.UNKNOWN
 ) {
     val displayedSpeedKmh: Int?
         get() = speedKmh.takeIf { isSimulating || isDeadReckoning || (hasLocationFix && hasMeasuredSpeed) }
