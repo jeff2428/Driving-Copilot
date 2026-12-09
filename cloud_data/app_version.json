@@ -1,8 +1,8 @@
 {
-  "versionCode": 32,
-  "versionName": "2.0.30",
+  "versionCode": 33,
+  "versionName": "2.0.31",
   "forceUpdate": false,
-  "apkDownloadUrl": "https://github.com/jeff2428/Driving-Copilot/releases/download/v2.0.30/TW-RoadGuard-Aegis.apk",
-  "releaseNotes": "版本 v2.0.30 更新：\n1. 圖資與雪山隧道資訊顯示資料來源狀態。\n2. 所有使用者皆可直接同步圖資。\n3. 行車軌跡支援本機刪除及檔案分享。",
-  "apkSha256": "3244a3f748dee47e49ead25ffada5acbf27e39ac233aba0cbb0e669270ff47a0"
+  "apkDownloadUrl": "https://github.com/jeff2428/Driving-Copilot/releases/download/v2.0.31/TW-RoadGuard-Aegis.apk",
+  "releaseNotes": "版本 v2.0.31 更新：\n1. 圖資與雪山隧道資訊顯示資料來源狀態。\n2. 所有使用者皆可直接同步圖資。\n3. 行車軌跡支援本機刪除及檔案分享。",
+  "apkSha256": "63d118dea347b30e5ec5ffcbfcea928b4cd8ca2137d9ac0d5dfa1e7026d1536b"
 }
