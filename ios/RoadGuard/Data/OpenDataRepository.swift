@@ -7,6 +7,7 @@ public final class OpenDataRepository: ObservableObject {
     public static let shared = OpenDataRepository()
 
     private let pbsOpenDataUrl = "https://rtr.pbs.gov.tw/NMP103_PbsWS/resources/roadData/opendata"
+    private let thbRoadworksWorkerUrl = "https://thb-roadworks-proxy.jeff2428.workers.dev/api/roadworks"
     private let npaCamerasCsvUrl = "https://opdadm.moi.gov.tw/api/v1/no-auth/resource/api/dataset/EA5E6FCD-B82D-43B7-A5CF-E9893253187E/resource/AA22AE1B-D30A-4B93-83E4-5ABB9D5CB989/download"
 
     private let cacheCamerasFilename = "cameras_cache.csv"
@@ -131,6 +132,7 @@ public final class OpenDataRepository: ObservableObject {
             .replacingOccurrences(of: "https://github.com/", with: "")
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
 
+        let thbEvents = await fetchThbRoadworksEvents(slug: slug)
         if slug.range(of: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", options: .regularExpression) != nil {
             let candidates = [
                 "https://cdn.jsdelivr.net/gh/\(slug)@main/cloud_data",
@@ -142,6 +144,9 @@ public final class OpenDataRepository: ObservableObject {
                    let events = await fetchUrlText("\(base)/taiwan_road_events_latest.json", timeout: 15),
                    let next = verifiedBatch(manifest, csv, events, channel: "GitHub CDN (\(slug))"),
                    (try? install(next, persist: true)) != nil {
+                    if !thbEvents.isEmpty {
+                        roadEvents = customRoadEvents + mergeRoadEventsWithThbDedupe(pbsEvents: roadEvents, thbEvents: thbEvents)
+                    }
                     return (true, "已同步圖資 v\(dataVersionStr)・路況來源 \(lastSyncTimeStr)")
                 }
             }
@@ -164,10 +169,88 @@ public final class OpenDataRepository: ObservableObject {
             let next = DataBatch(version: version, cameraDate: forceCameras ? stamp : batch?.cameraDate ?? stamp,
                                  eventsDate: stamp, channel: "警政署與警廣直連", csv: csv, events: events)
             if (try? install(next, persist: true)) != nil {
+                if !thbEvents.isEmpty {
+                    roadEvents = customRoadEvents + mergeRoadEventsWithThbDedupe(pbsEvents: roadEvents, thbEvents: thbEvents)
+                }
                 return (true, "已同步圖資 v\(dataVersionStr)")
             }
         }
         return (false, "更新失敗，沿用圖資 v\(dataVersionStr)")
+    }
+
+    private func fetchThbRoadworksEvents(slug: String) async -> [RoadEvent] {
+        var urls = [thbRoadworksWorkerUrl]
+        if slug.contains("/") {
+            urls.append("https://cdn.jsdelivr.net/gh/\(slug)@main/cloud_data/thb_roadworks_latest.json")
+            urls.append("https://raw.githubusercontent.com/\(slug)/main/cloud_data/thb_roadworks_latest.json")
+        }
+        for url in urls {
+            if let text = await fetchUrlText(url, timeout: 8) {
+                let parsed = parseThbRoadworksJson(jsonStr: text)
+                if !parsed.isEmpty { return parsed }
+            }
+        }
+        return []
+    }
+
+    private func parseThbRoadworksJson(jsonStr: String) -> [RoadEvent] {
+        guard let data = jsonStr.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = root["events"] as? [[String: Any]] else { return [] }
+        var out: [RoadEvent] = []
+        for (i, item) in arr.enumerated() {
+            let lat = (item["lat"] as? NSNumber)?.doubleValue ?? 0
+            let lng = (item["lng"] as? NSNumber)?.doubleValue ?? 0
+            guard (21.5...26.5).contains(lat), (118.0...122.5).contains(lng) else { continue }
+            let roadName = ((item["roadName"] as? String) ?? "省道").trimmingCharacters(in: .whitespacesAndNewlines)
+            let direction = ((item["direction"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = ((item["title"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let comment = ((item["comment"] as? String) ?? title).trimmingCharacters(in: .whitespacesAndNewlines)
+            let sevRaw = ((item["severity"] as? String) ?? "CONSTRUCTION").uppercased()
+            let severity: EventSeverity = sevRaw == "CLOSURE" ? .closure : .construction
+            let isActive = (item["isActiveNow"] as? Bool) ?? true
+            let rawSched = ((item["scheduleNote"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let scheduleNote = rawSched.isEmpty ? (isActive ? "公路局即時施工中" : "即將施工") : rawSched
+            let happenTime = (item["happenTime"] as? String) ?? "--:--"
+            let sourceDetail = (item["sourceDetail"] as? String) ?? "公路局 168"
+            let action = severity == .closure ? "道路封閉管制" : "道路施工"
+            out.append(RoadEvent(
+                uid: (item["uid"] as? String) ?? "THB-\(i)",
+                roadName: roadName,
+                areaName: "",
+                direction: direction,
+                lat: lat,
+                lng: lng,
+                rawComment: comment,
+                voiceSummary: "\(roadName) \(direction) \(action)".trimmingCharacters(in: .whitespaces),
+                severity: severity,
+                category: .expressway,
+                isCleared: false,
+                isActiveNow: isActive,
+                scheduleNote: scheduleNote,
+                happenTime: happenTime,
+                sourceDetail: sourceDetail
+            ))
+        }
+        return out
+    }
+
+    private func mergeRoadEventsWithThbDedupe(pbsEvents: [RoadEvent], thbEvents: [RoadEvent]) -> [RoadEvent] {
+        guard !thbEvents.isEmpty else { return pbsEvents }
+        let norm: (String) -> String = { $0.replacingOccurrences(of: "臺", with: "台").replacingOccurrences(of: " ", with: "") }
+        let isWork: (EventSeverity) -> Bool = { $0 == .construction || $0 == .closure }
+        let filteredPbs = pbsEvents.filter { pbs in
+            guard isWork(pbs.severity) else { return true }
+            let pRoad = norm(pbs.roadName)
+            let duplicated = thbEvents.contains { thb in
+                guard isWork(thb.severity) else { return false }
+                let tRoad = norm(thb.roadName)
+                let sameRoad = !pRoad.isEmpty && !tRoad.isEmpty && (pRoad.contains(tRoad) || tRoad.contains(pRoad))
+                return sameRoad && GeoUtils.distanceMeters(lat1: pbs.lat, lng1: pbs.lng, lat2: thb.lat, lng2: thb.lng) <= 300.0
+            }
+            return !duplicated
+        }
+        return thbEvents + filteredPbs
     }
 
     private func fetchUrlText(_ urlStr: String, timeout: TimeInterval) async -> String? {

@@ -37,7 +37,7 @@ class SoftwareUpgradeTest(unittest.TestCase):
         new_date = "2026/11/29 20:00"
         camera = b"previous-camera-data"
         previous = json.loads((ROOT / "cloud_data/manifest.json").read_bytes())
-        previous.update(updatedAt=old_date, sha256Cameras=hashlib.sha256(camera).hexdigest())
+        previous.update(updatedAt=old_date, camerasFetchedAt=old_date, sha256Cameras=hashlib.sha256(camera).hexdigest())
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             cloud = root / "cloud_data"

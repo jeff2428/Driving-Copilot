@@ -19,6 +19,7 @@ class TaiwanOpenDataRepository(private val context: Context) {
 
     companion object {
         private const val PBS_OPEN_DATA_URL = "https://rtr.pbs.gov.tw/NMP103_PbsWS/resources/roadData/opendata"
+        private const val THB_ROADWORKS_WORKER_URL = "https://thb-roadworks-proxy.jeff2428.workers.dev/api/roadworks"
         private const val NPA_CAMERAS_CSV_URL =
             "https://opdadm.moi.gov.tw/api/v1/no-auth/resource/api/dataset/EA5E6FCD-B82D-43B7-A5CF-E9893253187E/resource/AA22AE1B-D30A-4B93-83E4-5ABB9D5CB989/download"
 
@@ -28,6 +29,39 @@ class TaiwanOpenDataRepository(private val context: Context) {
         private const val CUSTOM_POINTS_FILE = "custom_points.json"
         private const val PREFS_NAME = "roadguard_cloud_prefs"
         private const val LIVE_EVENTS_DEBOUNCE_MS = 60_000L
+        private const val THB_DEDUPE_DISTANCE_M = 300.0
+
+        private fun normalizeRoadKey(road: String): String =
+            road.replace("臺", "台").replace(Regex("\\s+"), "").trim()
+
+        private fun isWorkOrClosure(sev: EventSeverity): Boolean =
+            sev == EventSeverity.CONSTRUCTION || sev == EventSeverity.CLOSURE
+
+        /**
+         * 合併警廣 PBS 與公路局 168 (TDX) 省道施工事件：
+         * 同道路名稱且相距 <= 300m、同為施工/封閉類型時自動去重，優先保留公路局較精準的座標與車道管制資訊。
+         */
+        internal fun mergeRoadEventsWithThbDedupe(
+            pbsEvents: List<RoadEvent>,
+            thbEvents: List<RoadEvent>
+        ): List<RoadEvent> {
+            if (thbEvents.isEmpty()) return pbsEvents
+            if (pbsEvents.isEmpty()) return thbEvents
+
+            val dedupedPbs = pbsEvents.filter { pbs ->
+                if (!isWorkOrClosure(pbs.severity)) return@filter true
+                val pbsRoad = normalizeRoadKey(pbs.roadName)
+                val duplicatedByThb = thbEvents.any { thb ->
+                    if (!isWorkOrClosure(thb.severity)) return@any false
+                    val thbRoad = normalizeRoadKey(thb.roadName)
+                    val sameRoad = pbsRoad.isNotBlank() && thbRoad.isNotBlank() &&
+                        (pbsRoad.contains(thbRoad) || thbRoad.contains(pbsRoad))
+                    sameRoad && GeoUtils.distanceMeters(pbs.lat, pbs.lng, thb.lat, thb.lng) <= THB_DEDUPE_DISTANCE_M
+                }
+                !duplicatedByThb
+            }
+            return thbEvents + dedupedPbs
+        }
         private const val KEY_AUTO_DAILY = "auto_daily_update"
         private const val KEY_GITHUB_REPO = "github_repo_slug"
         const val DEFAULT_REPO = "jeff2428/Driving-Copilot"
@@ -291,10 +325,14 @@ class TaiwanOpenDataRepository(private val context: Context) {
             timeZone = TimeZone.getTimeZone("Asia/Taipei")
         }
 
+        val slug = githubRepoSlug.trim().removePrefix("https://github.com/").trim('/')
+        // 同步抓取公路局 168 (TDX) 省道施工（Cloudflare Worker 優先，失敗退回 GitHub CDN 備援）
+        val thbEvents = fetchThbRoadworksEvents(slug)
+
         // 1. 第一優先：直連警廣 OpenData 抓取即時施工與封閉
         val directOk = try {
             val eventsJson = fetchUrlText(PBS_OPEN_DATA_URL, 10_000)
-            val parsedEvents = parsePbsRoadEventsJson(eventsJson)
+            val parsedEvents = mergeRoadEventsWithThbDedupe(parsePbsRoadEventsJson(eventsJson), thbEvents)
             val now = Date(nowMs)
             synchronized(pointLock) {
                 roadData = RoadData(
@@ -304,7 +342,7 @@ class TaiwanOpenDataRepository(private val context: Context) {
             }
             lastSyncTimeStr = dateFmt.format(now)
             roadEventsUpdatedClock = clockFmt.format(now)
-            lastSyncChannelStr = "警廣即時 OpenData"
+            lastSyncChannelStr = if (thbEvents.isNotEmpty()) "警廣＋公路局 168 即時" else "警廣即時 OpenData"
             roadEventsSyncState = RoadEventsSyncState.FRESH
             true
         } catch (_: Exception) {
@@ -313,7 +351,6 @@ class TaiwanOpenDataRepository(private val context: Context) {
         if (directOk) return true
 
         // 2. 退路：嘗試 GitHub CDN 雲端快取
-        val slug = githubRepoSlug.trim().removePrefix("https://github.com/").trim('/')
         if (slug.contains("/")) {
             for (base in listOf(
                 "https://cdn.jsdelivr.net/gh/$slug@main/cloud_data",
@@ -322,7 +359,7 @@ class TaiwanOpenDataRepository(private val context: Context) {
                 try {
                     val manifest = JSONObject(fetchUrlText("$base/manifest.json", 8_000))
                     val eventsJson = fetchUrlText("$base/taiwan_road_events_latest.json", 12_000)
-                    val parsedEvents = parsePbsRoadEventsJson(eventsJson)
+                    val parsedEvents = mergeRoadEventsWithThbDedupe(parsePbsRoadEventsJson(eventsJson), thbEvents)
                     synchronized(pointLock) {
                         roadData = RoadData(
                             roadData.cameras,
@@ -332,7 +369,7 @@ class TaiwanOpenDataRepository(private val context: Context) {
                     val eventDate = manifest.optString("eventsFetchedAt", manifest.optString("updatedAt", ""))
                     lastSyncTimeStr = eventDate.ifBlank { dateFmt.format(Date(nowMs)) }
                     roadEventsUpdatedClock = extractClock(lastSyncTimeStr, clockFmt.format(Date(nowMs)))
-                    lastSyncChannelStr = "GitHub CDN 備援"
+                    lastSyncChannelStr = if (thbEvents.isNotEmpty()) "公路局 168＋GitHub CDN" else "GitHub CDN 備援"
                     roadEventsSyncState = RoadEventsSyncState.FRESH
                     return true
                 } catch (_: Exception) {
@@ -340,11 +377,95 @@ class TaiwanOpenDataRepository(private val context: Context) {
             }
         }
 
+        // 若警廣與 GitHub CDN 都暫時失敗，但公路局 168 Worker 成功，仍合入公路局省道施工
+        if (thbEvents.isNotEmpty()) {
+            val now = Date(nowMs)
+            val existingNonThb = roadEvents.filterNot { it.uid.startsWith("THB-") || it.uid.startsWith("SIM-") }
+            val merged = mergeRoadEventsWithThbDedupe(existingNonThb, thbEvents)
+            synchronized(pointLock) {
+                roadData = RoadData(
+                    roadData.cameras,
+                    CopyOnWriteArrayList(customRoadEvents + merged + roadEvents.filter { it.uid.startsWith("SIM-") })
+                )
+            }
+            lastSyncTimeStr = dateFmt.format(now)
+            roadEventsUpdatedClock = clockFmt.format(now)
+            lastSyncChannelStr = "公路局 168 即時"
+            roadEventsSyncState = RoadEventsSyncState.FRESH
+            return true
+        }
+
         roadEventsSyncState = RoadEventsSyncState.OFFLINE_CACHED
         if (roadEventsUpdatedClock == "--:--") {
             roadEventsUpdatedClock = extractClock(lastSyncTimeStr, "--:--")
         }
         return false
+    }
+
+    private fun fetchThbRoadworksEvents(slug: String): List<RoadEvent> {
+        val urls = buildList {
+            add(THB_ROADWORKS_WORKER_URL)
+            if (slug.contains("/")) {
+                add("https://cdn.jsdelivr.net/gh/$slug@main/cloud_data/thb_roadworks_latest.json")
+                add("https://raw.githubusercontent.com/$slug/main/cloud_data/thb_roadworks_latest.json")
+            }
+        }
+        for (url in urls) {
+            try {
+                val jsonStr = fetchUrlText(url, 8_000)
+                val parsed = parseThbRoadworksJson(jsonStr)
+                if (parsed.isNotEmpty()) return parsed
+            } catch (_: Exception) {
+            }
+        }
+        return emptyList()
+    }
+
+    private fun parseThbRoadworksJson(jsonStr: String): List<RoadEvent> {
+        val root = JSONObject(jsonStr)
+        val arr = root.optJSONArray("events") ?: return emptyList()
+        val list = ArrayList<RoadEvent>(arr.length())
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            val lat = item.optDouble("lat", 0.0)
+            val lng = item.optDouble("lng", 0.0)
+            if (lat !in 21.5..26.5 || lng !in 118.0..122.5) continue
+            val roadName = item.optString("roadName", "").trim().ifBlank { "省道" }
+            val direction = item.optString("direction", "").trim()
+            val title = item.optString("title", "").trim()
+            val comment = item.optString("comment", title).trim()
+            val severity = if (item.optString("severity", "CONSTRUCTION").equals("CLOSURE", ignoreCase = true)) {
+                EventSeverity.CLOSURE
+            } else {
+                EventSeverity.CONSTRUCTION
+            }
+            val isActiveNow = item.optBoolean("isActiveNow", true)
+            val scheduleNote = item.optString("scheduleNote", "").trim()
+                .ifBlank { if (isActiveNow) "公路局即時施工中" else "即將施工" }
+            val happenTime = item.optString("happenTime", "--:--")
+            val sourceDetail = item.optString("sourceDetail", "公路局 168").ifBlank { "公路局 168" }
+            val voiceAction = if (severity == EventSeverity.CLOSURE) "道路封閉管制" else "道路施工"
+            list.add(
+                RoadEvent(
+                    uid = item.optString("uid", "THB-$i"),
+                    roadName = roadName,
+                    areaName = "",
+                    direction = direction,
+                    lat = lat,
+                    lng = lng,
+                    rawComment = comment,
+                    voiceSummary = "$roadName $direction $voiceAction".trim(),
+                    severity = severity,
+                    category = RoadCategory.EXPRESSWAY,
+                    isCleared = false,
+                    isActiveNow = isActiveNow,
+                    scheduleNote = scheduleNote,
+                    happenTime = happenTime,
+                    sourceDetail = sourceDetail
+                )
+            )
+        }
+        return list
     }
 
     private fun extractClock(dateStr: String, fallback: String): String {

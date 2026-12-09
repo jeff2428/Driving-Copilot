@@ -172,4 +172,58 @@ class FreewayTunnelAndSyncTest {
         assertEquals("建議走中線車道 (86km/h)", cfg.cameraTitleText)
         assertTrue(cfg.roadAlertText!!.contains("距福德隧道洞口 1400m"))
     }
+
+    @Test
+    fun thbRoadworksDeduplicatesSameRoadWithin300MetersAndKeepsUpcoming() {
+        val thbActive = RoadEvent(
+            uid = "THB-82221",
+            roadName = "台20線",
+            areaName = "",
+            direction = "雙向",
+            lat = 23.07836,
+            lng = 120.53489,
+            rawComment = "台20線雙向48K+300施工，單線雙向管制",
+            voiceSummary = "台20線 雙向 道路封閉管制",
+            severity = EventSeverity.CLOSURE,
+            category = RoadCategory.EXPRESSWAY,
+            isCleared = false,
+            isActiveNow = true,
+            scheduleNote = "公路局即時施工中",
+            happenTime = "10:23",
+            sourceDetail = "公路局 168"
+        )
+        val thbUpcoming = thbActive.copy(
+            uid = "THB-82222",
+            roadName = "台61線",
+            lat = 24.9000,
+            lng = 120.9900,
+            isActiveNow = false,
+            scheduleNote = "即將施工 12:00"
+        )
+        // 同道路（臺20線）、距離約 110m (< 300m) → 應去重保留 THB
+        val pbsDup = thbActive.copy(
+            uid = "PBS-1",
+            roadName = "臺20線",
+            lat = 23.07936,
+            lng = 120.53489,
+            severity = EventSeverity.CONSTRUCTION,
+            sourceDetail = "警廣"
+        )
+        // 同道路但相距 > 1km → 保留
+        val pbsFar = pbsDup.copy(
+            uid = "PBS-2",
+            lat = 23.09500,
+            lng = 120.53489
+        )
+
+        val merged = tw.roadguard.aegis.data.TaiwanOpenDataRepository.mergeRoadEventsWithThbDedupe(
+            pbsEvents = listOf(pbsDup, pbsFar),
+            thbEvents = listOf(thbActive, thbUpcoming)
+        )
+        assertEquals(3, merged.size)
+        assertTrue(merged.any { it.uid == "THB-82221" })
+        assertTrue(merged.any { it.uid == "THB-82222" && !it.isActiveNow && it.scheduleNote == "即將施工 12:00" })
+        assertTrue(merged.any { it.uid == "PBS-2" })
+        assertFalse(merged.any { it.uid == "PBS-1" })
+    }
 }

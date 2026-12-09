@@ -35,6 +35,7 @@ NPA_CAMERAS_URL = (
     "AA22AE1B-D30A-4B93-83E4-5ABB9D5CB989/download"
 )
 PBS_EVENTS_URL = "https://rtr.pbs.gov.tw/NMP103_PbsWS/resources/roadData/opendata"
+THB_ROADWORKS_WORKER_URL = "https://thb-roadworks-proxy.jeff2428.workers.dev/api/roadworks"
 
 ## 台灣重點區間測速與科技執法補充點位（確保即使警政署 CSV 格式異動，核心區間測速依然 100% 完整）
 SUPPLEMENTAL_INTERVAL_AND_TECH_CAMERAS = [
@@ -454,6 +455,18 @@ def previous_payload(filename: str, expected_hash: str) -> bytes:
     raise ValueError(f"上一批圖資校驗失敗：{filename}")
 
 
+def update_thb_roadworks():
+    """從 Cloudflare Worker 備份一份公路局 168 (TDX) 省道施工 JSON 至 cloud_data/thb_roadworks_latest.json。"""
+    raw_str = fetch_url_text(THB_ROADWORKS_WORKER_URL, timeout=15)
+    parsed = json.loads(raw_str)
+    if not isinstance(parsed.get("events"), list):
+        raise ValueError("公路局省道施工來源缺少有效的 events 陣列")
+    out_bytes = json.dumps(parsed, ensure_ascii=False, indent=2).encode("utf-8")
+    (CLOUD_DIR / "thb_roadworks_latest.json").write_bytes(out_bytes)
+    print(f"  -> 公路局 168 省道施工備援更新完成：共 {len(parsed['events'])} 筆")
+    return len(parsed["events"])
+
+
 def main():
     CLOUD_DIR.mkdir(parents=True, exist_ok=True)
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
@@ -526,6 +539,11 @@ def main():
         (destination / "taiwan_road_events_seed.json").write_bytes(ev_bytes)
         (destination / "cloud_manifest.json").write_bytes(manifest_bytes)
     manifest_path.write_bytes(manifest_bytes)
+
+    try:
+        update_thb_roadworks()
+    except (OSError, ValueError) as error:
+        print(f"公路局省道施工備援略過（沿用前一批）：{error}")
 
     print(f"[3/3] 已產生雲端版本清單 manifest.json (版本號: {manifest['version']})")
     return 0

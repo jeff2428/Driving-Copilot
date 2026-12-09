@@ -37,6 +37,9 @@ jobs:
           key: taiwan-osm-pbf-${{ steps.osm_week.outputs.week }}
 
       - name: Run Taiwan Open Data Crawler & Cleaner
+        env:
+          TDX_CLIENT_ID: ${{ secrets.TDX_CLIENT_ID }}
+          TDX_CLIENT_SECRET: ${{ secrets.TDX_CLIENT_SECRET }}
         run: python3 scripts/update_taiwan_road_data.py
 
       - name: Build OpenStreetMap Camera Approach Paths (Non-blocking)

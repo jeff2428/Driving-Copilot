@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "thb-roadworks-proxy",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-09",
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.2
+    }
+  },
+  "vars": {
+    "CACHE_TTL_SECONDS": "180"
+  }
+}

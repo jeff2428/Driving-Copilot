@@ -861,10 +861,16 @@ class MainActivity : AppCompatActivity() {
     private fun eventRow(se: ScoredRoadEvent): View {
         val e = se.event
         val dirPart = if (e.direction.isNotBlank()) " ${e.direction}" else ""
+        val srcTag = if (e.sourceDetail.contains("公路局")) " · 公路局" else ""
+        val subText = when {
+            e.isActiveNow -> e.rawComment
+            e.scheduleNote.startsWith("即將施工") -> "（${e.scheduleNote}）${e.rawComment}"
+            else -> "（目前非施工時段）${e.rawComment}"
+        }
         return listRow(
             sevGlyph(e.severity), sevColor(e.severity), "#FFFFFF",
-            "${sevLabel(e.severity)}・${e.roadName}$dirPart",
-            if (e.isActiveNow) e.rawComment else "（目前非施工時段）${e.rawComment}",
+            "${sevLabel(e.severity)}・${e.roadName}$dirPart$srcTag",
+            subText,
             fmtDist(se.distanceMeters)
         ) {
             if (mapReady) webView.evaluateJavascript("window.focusPoint(${e.lat},${e.lng});", null)
