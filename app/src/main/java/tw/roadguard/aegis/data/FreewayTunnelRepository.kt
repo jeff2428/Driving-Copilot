@@ -27,7 +27,7 @@ class FreewayTunnelRepository(
 ) {
     companion object {
         private const val FREEWAY_VD_LIVE_URL =
-            "https://tisvcloud.freeway.gov.tw/history/motc20/VD/VDLive_0000.xml.gz"
+            "https://tisvcloud.freeway.gov.tw/history/motc20/VDLive.xml"
         private const val VD_CACHE_TTL_MS = 60_000L
         private const val MEDIUM_TUNNEL_MIN_DIFF_KMH = 8
         private const val MEDIUM_TUNNEL_MIN_DIFF_RATIO = 0.12
@@ -42,13 +42,13 @@ class FreewayTunnelRepository(
                     instanceFollowRedirects = true
                     requestMethod = "GET"
                     setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; TWRoadGuardAegis/2.0)")
+                    setRequestProperty("Accept-Encoding", "gzip")
                 }
                 try {
                     if (conn.responseCode != 200) return null
                     val rawBytes = conn.inputStream.use { it.readBytes() }
-                    val isGzip = rawBytes.size >= 2 &&
-                        rawBytes[0] == 0x1f.toByte() &&
-                        rawBytes[1] == 0x8b.toByte()
+                    val isGzip = conn.contentEncoding.equals("gzip", ignoreCase = true) ||
+                        (rawBytes.size >= 2 && rawBytes[0] == 0x1f.toByte() && rawBytes[1] == 0x8b.toByte())
                     if (isGzip) {
                         GZIPInputStream(ByteArrayInputStream(rawBytes))
                             .bufferedReader(Charsets.UTF_8)
@@ -178,6 +178,7 @@ class FreewayTunnelRepository(
         for (vdMatch in vdBlockRegex.findAll(xml)) {
             val block = vdMatch.groupValues[1]
             val vdId = vdIdRegex.find(block)?.groupValues?.get(1)?.trim() ?: continue
+            if (!vdId.contains("-M-", ignoreCase = true)) continue
             val relevant = FreewayTunnelRegistry.ALL_TUNNELS.any { t ->
                 t.southVdPrefixes.any { vdId.startsWith(it, ignoreCase = true) } ||
                     t.northVdPrefixes.any { vdId.startsWith(it, ignoreCase = true) }

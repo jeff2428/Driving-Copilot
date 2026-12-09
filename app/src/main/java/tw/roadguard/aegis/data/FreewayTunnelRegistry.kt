@@ -104,8 +104,8 @@ object FreewayTunnelRegistry {
                 directionLabel = "彭山隧道北上",
                 towardsLabel = "石碇・台北"
             ),
-            southVdPrefixes = listOf("VD-N5-S-7", "VD-N5-S-8", "VD-N5-S-9", "VD-N5-S-10", "VD-N5-S-11"),
-            northVdPrefixes = listOf("VD-N5-N-7", "VD-N5-N-8", "VD-N5-N-9", "VD-N5-N-10", "VD-N5-N-11"),
+            southVdPrefixes = listOf("VD-N5-S-7.", "VD-N5-S-8.", "VD-N5-S-9.", "VD-N5-S-10.", "VD-N5-S-11."),
+            northVdPrefixes = listOf("VD-N5-N-7.", "VD-N5-N-8.", "VD-N5-N-9.", "VD-N5-N-10.", "VD-N5-N-11."),
             eventKeywords = listOf("彭山隧道")
         ),
         FreewayTunnelSpec(
@@ -158,8 +158,8 @@ object FreewayTunnelRegistry {
                 directionLabel = "中寮隧道北上",
                 towardsLabel = "田寮・台南"
             ),
-            southVdPrefixes = listOf("VD-N3-S-378", "VD-N3-S-379", "VD-N3-S-380"),
-            northVdPrefixes = listOf("VD-N3-N-378", "VD-N3-N-379", "VD-N3-N-380"),
+            southVdPrefixes = listOf("VD-N3-S-378.", "VD-N3-S-379.", "VD-N3-S-380."),
+            northVdPrefixes = listOf("VD-N3-N-378.", "VD-N3-N-379.", "VD-N3-N-380."),
             eventKeywords = listOf("中寮隧道")
         ),
         FreewayTunnelSpec(
@@ -185,8 +185,8 @@ object FreewayTunnelRegistry {
                 directionLabel = "福德隧道北上",
                 towardsLabel = "南港・汐止"
             ),
-            southVdPrefixes = listOf("VD-N3-S-16", "VD-N3-S-17", "VD-N3-S-18"),
-            northVdPrefixes = listOf("VD-N3-N-16", "VD-N3-N-17", "VD-N3-N-18"),
+            southVdPrefixes = listOf("VD-N3-S-16.", "VD-N3-S-17.", "VD-N3-S-18."),
+            northVdPrefixes = listOf("VD-N3-N-16.", "VD-N3-N-17.", "VD-N3-N-18."),
             eventKeywords = listOf("福德隧道")
         ),
         FreewayTunnelSpec(
@@ -212,8 +212,8 @@ object FreewayTunnelRegistry {
                 directionLabel = "木柵隧道北上",
                 towardsLabel = "南港・國道5號"
             ),
-            southVdPrefixes = listOf("VD-N3-S-21", "VD-N3-S-22", "VD-N3-S-23"),
-            northVdPrefixes = listOf("VD-N3-N-21", "VD-N3-N-22", "VD-N3-N-23"),
+            southVdPrefixes = listOf("VD-N3-S-21.", "VD-N3-S-22.", "VD-N3-S-23."),
+            northVdPrefixes = listOf("VD-N3-N-21.", "VD-N3-N-22.", "VD-N3-N-23."),
             eventKeywords = listOf("木柵隧道")
         ),
         FreewayTunnelSpec(
@@ -239,8 +239,8 @@ object FreewayTunnelRegistry {
                 directionLabel = "蘭潭隧道北上",
                 towardsLabel = "竹崎・嘉義"
             ),
-            southVdPrefixes = listOf("VD-N3-S-293", "VD-N3-S-294", "VD-N3-S-295"),
-            northVdPrefixes = listOf("VD-N3-N-293", "VD-N3-N-294", "VD-N3-N-295"),
+            southVdPrefixes = listOf("VD-N3-S-293.", "VD-N3-S-294.", "VD-N3-S-295."),
+            northVdPrefixes = listOf("VD-N3-N-293.", "VD-N3-N-294.", "VD-N3-N-295."),
             eventKeywords = listOf("蘭潭隧道")
         ),
         FreewayTunnelSpec(
@@ -266,8 +266,8 @@ object FreewayTunnelRegistry {
                 directionLabel = "基隆隧道北上",
                 towardsLabel = "基金・基隆"
             ),
-            southVdPrefixes = listOf("VD-N3-S-1", "VD-N3-S-2", "VD-N3-S-3"),
-            northVdPrefixes = listOf("VD-N3-N-1", "VD-N3-N-2", "VD-N3-N-3"),
+            southVdPrefixes = listOf("VD-N3-S-1.", "VD-N3-S-2.", "VD-N3-S-3."),
+            northVdPrefixes = listOf("VD-N3-N-1.", "VD-N3-N-2.", "VD-N3-N-3."),
             eventKeywords = listOf("基隆隧道")
         ),
         FreewayTunnelSpec(
@@ -293,8 +293,8 @@ object FreewayTunnelRegistry {
                 directionLabel = "國姓一號隧道西行",
                 towardsLabel = "國姓・霧峰"
             ),
-            southVdPrefixes = listOf("VD-N6-E-19", "VD-N6-E-20", "VD-N6-E-21"),
-            northVdPrefixes = listOf("VD-N6-W-19", "VD-N6-W-20", "VD-N6-W-21"),
+            southVdPrefixes = listOf("VD-N6-E-19.", "VD-N6-E-20.", "VD-N6-E-21."),
+            northVdPrefixes = listOf("VD-N6-W-19.", "VD-N6-W-20.", "VD-N6-W-21."),
             eventKeywords = listOf("國姓一號隧道", "國姓1號隧道")
         ),
         FreewayTunnelSpec(
@@ -320,8 +320,8 @@ object FreewayTunnelRegistry {
                 directionLabel = "埔里隧道西行",
                 towardsLabel = "國姓・草屯"
             ),
-            southVdPrefixes = listOf("VD-N6-E-27", "VD-N6-E-28", "VD-N6-E-29"),
-            northVdPrefixes = listOf("VD-N6-W-27", "VD-N6-W-28", "VD-N6-W-29"),
+            southVdPrefixes = listOf("VD-N6-E-27.", "VD-N6-E-28.", "VD-N6-E-29."),
+            northVdPrefixes = listOf("VD-N6-W-27.", "VD-N6-W-28.", "VD-N6-W-29."),
             eventKeywords = listOf("埔里隧道")
         )
     )
