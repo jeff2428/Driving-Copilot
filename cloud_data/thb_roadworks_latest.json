@@ -1,8 +1,36 @@
 {
   "source": "交通部公路局 TDX",
-  "updatedAt": "2026-12-14T05:33:21+08:00",
-  "count": 29,
+  "updatedAt": "2026-12-14T21:48:22+08:00",
+  "count": 26,
   "events": [
+    {
+      "uid": "THB-81811",
+      "roadName": "台18線",
+      "direction": "雙向",
+      "lat": 23.44746,
+      "lng": 120.48795,
+      "title": "台18線雙向21K+200至27K+750路面刨除加封施工",
+      "comment": "台18線雙向21K+200至27K+750施工，自115年10月27日起至115年12月18日止(例假日不施工)，施工期間採單線雙向通行，分二階段進行(1)夜間施工：115年10月27日起至115年10月30日止，每日20時至隔日7時(2)日間施工：115年11月2日起至115年12月18日止，每日8時至19時。",
+      "severity": "CLOSURE",
+      "isActiveNow": true,
+      "scheduleNote": "",
+      "happenTime": "21:47",
+      "sourceDetail": "公路局 168"
+    },
+    {
+      "uid": "THB-84545",
+      "roadName": "台76線",
+      "direction": "南下",
+      "lat": 24.00789,
+      "lng": 120.49222,
+      "title": "台76線東向37K+100至42K+300八卦山隧道路段，封閉全車道進行瀝青混凝土刨除重鋪施工作業。",
+      "comment": "台76線東向37K+100至42K+300八卦山隧道路段，自115年12月21、22、23、28、29、30日每日20時起至隔日6時止，封閉全車道進行瀝青混凝土刨除重鋪施工作業，施工封閉期間員林往草屯車輛請由台76線林厝下匝道往縣道137號往縣道148號往台14乙線往草屯、南投。鹿港埔鹽往南投草屯車輛請由台76線埔鹽系統銜接國道1號北上往國道1號彰化系統銜接國道3號南下往國道3號中興交流道往台14乙線往草屯、南投。封閉期間請用路人依交維設施改道行駛並注意路況小心駕駛。",
+      "severity": "CLOSURE",
+      "isActiveNow": true,
+      "scheduleNote": "",
+      "happenTime": "21:47",
+      "sourceDetail": "公路局 168"
+    },
     {
       "uid": "THB-82763",
       "roadName": "台14甲線",
@@ -14,21 +42,49 @@
       "severity": "CONSTRUCTION",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
-      "uid": "THB-84227",
-      "roadName": "台18線",
+      "uid": "THB-84569",
+      "roadName": "台15線",
+      "direction": "南下",
+      "lat": 24.85,
+      "lng": 120.94103,
+      "title": "台15線竹港大橋南下方向73K至74K外側車道及機慢車道辦理橋面施工作業",
+      "comment": "台15線竹港大橋南下方向73K至74K外側車道及機慢車道於115年12月15日9時至24日16時止，辦理橋面施工作業，施工期間將封閉台15線竹港大橋南下73K至74K外側車道及機慢車道，請用路人行經該路段車輛遵循標誌及交管人員指示減速慢行或提前改道行駛避開施工路段，並注意路況小心駕駛。",
+      "severity": "CLOSURE",
+      "isActiveNow": true,
+      "scheduleNote": "",
+      "happenTime": "21:47",
+      "sourceDetail": "公路局 168"
+    },
+    {
+      "uid": "THB-84552",
+      "roadName": "台9線",
+      "direction": "北上",
+      "lat": 24.27877,
+      "lng": 121.74407,
+      "title": "台9線149K+117~153K+941(蘇花改中仁隧道北上線)交控設備工程",
+      "comment": "於115年12月15日21:00至翌日06:00止，採北上線道路封閉，請遵循現場交管人員指揮改道通行台9丁線。",
+      "severity": "CLOSURE",
+      "isActiveNow": true,
+      "scheduleNote": "",
+      "happenTime": "21:47",
+      "sourceDetail": "公路局 168"
+    },
+    {
+      "uid": "THB-84323",
+      "roadName": "台74線",
       "direction": "雙向",
-      "lat": 23.47239,
-      "lng": 120.73202,
-      "title": "台18線雙向70K+090至70K+450明隧道修復工程",
-      "comment": "台18線雙向70K+090至70K+450施工，自115年12月7日起至116年6月22日止，每日7時至17時，施工期間每20分鐘放行1次(例假日不管制)。",
+      "lat": 24.09559,
+      "lng": 120.60773,
+      "title": "台74線雙向0K至37K快官至霧峰路段，於內外車道進行設備保養。",
+      "comment": "台74線雙向0K至37K快官至霧峰路段，自115年12月15日當日22時起至隔日5時止，於內外車道進行設備保養，採移動性施工，請注意路況並小心駕駛。",
       "severity": "CONSTRUCTION",
-      "isActiveNow": false,
-      "scheduleNote": "即將施工 07:00",
-      "happenTime": "05:32",
+      "isActiveNow": true,
+      "scheduleNote": "",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -42,7 +98,7 @@
       "severity": "CLOSURE",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -56,7 +112,7 @@
       "severity": "CLOSURE",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -70,21 +126,7 @@
       "severity": "CLOSURE",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
-      "sourceDetail": "公路局 168"
-    },
-    {
-      "uid": "THB-73155",
-      "roadName": "台8線",
-      "direction": "雙向",
-      "lat": 24.18793,
-      "lng": 121.49191,
-      "title": "台8線167K+700~184K+500(天祥至太魯閣閣口路段)每日放行5個時段",
-      "comment": "每日放行5個時段：6時30分至8時、10時至10時5分、12時至13時、15時至15時5分、17時至18時，並於18時至18時30分實施只出不進，18時30分至翌日6時30分夜間封閉。(假日管制，雙向通行，18:30後夜間封閉)(12/25~12/27連續假期不施工管制)",
-      "severity": "CLOSURE",
-      "isActiveNow": false,
-      "scheduleNote": "即將施工 06:30",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -98,7 +140,7 @@
       "severity": "CONSTRUCTION",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -112,21 +154,7 @@
       "severity": "CLOSURE",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
-      "sourceDetail": "公路局 168"
-    },
-    {
-      "uid": "THB-69019",
-      "roadName": "台18線",
-      "direction": "雙向",
-      "lat": 23.45628,
-      "lng": 120.68586,
-      "title": "台18線雙向60K+277至60K+540 彎道邊坡防避災保護工程",
-      "comment": "台18線雙向60K+277至60K+540施工，自115年11月16日起至116年7月31日止，每日7時至17時，採單線雙向管制通行，17時至翌日7時，依號誌燈指示通行",
-      "severity": "CLOSURE",
-      "isActiveNow": false,
-      "scheduleNote": "即將施工 07:00",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -140,7 +168,7 @@
       "severity": "CLOSURE",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -154,7 +182,7 @@
       "severity": "CLOSURE",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -168,7 +196,7 @@
       "severity": "CLOSURE",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -182,7 +210,7 @@
       "severity": "CLOSURE",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -196,7 +224,7 @@
       "severity": "CONSTRUCTION",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -210,21 +238,7 @@
       "severity": "CONSTRUCTION",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
-      "sourceDetail": "公路局 168"
-    },
-    {
-      "uid": "THB-70981",
-      "roadName": "台1丁線",
-      "direction": "雙向",
-      "lat": 23.73495,
-      "lng": 120.51796,
-      "title": "台1丁線雙向3K+330至4K+380新榮橋改建工程",
-      "comment": "台1丁線雙向3K+330至4K+380施工，自115年5月12日起至117年5月31日止，每日7時至19時，封閉南下車道，北上車道單線雙向管制。",
-      "severity": "CLOSURE",
-      "isActiveNow": false,
-      "scheduleNote": "即將施工 07:00",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -238,21 +252,21 @@
       "severity": "CLOSURE",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
-      "uid": "THB-76809",
-      "roadName": "台8線",
-      "direction": "雙向",
-      "lat": 24.18184,
-      "lng": 121.3271,
-      "title": "台8線114K+600~167K+300(合歡派出所至天祥)沿線災修工區施工管制",
-      "comment": "6時30分至16時30分開放通行；18時30分至翌日6時30分夜間封閉(假日管制，雙向通行，18:30後夜間封閉)(12/25~12/27連續假期不施工管制)",
-      "severity": "CLOSURE",
-      "isActiveNow": false,
-      "scheduleNote": "即將施工 06:30",
-      "happenTime": "05:32",
+      "uid": "THB-84593",
+      "roadName": "台61線",
+      "direction": "北上",
+      "lat": 24.65153,
+      "lng": 120.80452,
+      "title": "台61線北上100K至98.6K大山路段，內外車道路面坑洞，請注意路況小心駕駛。",
+      "comment": "台61線北上100K至98.6K大山路段，內外車道路面坑洞，請注意路況小心駕駛。",
+      "severity": "CONSTRUCTION",
+      "isActiveNow": true,
+      "scheduleNote": "",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -266,21 +280,21 @@
       "severity": "CLOSURE",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
-      "uid": "THB-84432",
-      "roadName": "台1線",
-      "direction": "北上",
-      "lat": 23.94244,
-      "lng": 120.56114,
-      "title": "台1線北上207K+903至207K+655員林市路段，封閉內車道進行功垂橋潛鑽工程。",
-      "comment": "台1線北上207K+903至207K+655員林市路段，自115年12月11日9時起至115年12月14日16時止，封閉內車道進行功垂橋潛鑽工程，請注意路況並小心駕駛。",
+      "uid": "THB-84559",
+      "roadName": "台3線",
+      "direction": "南下",
+      "lat": 24.94162,
+      "lng": 121.39928,
+      "title": "台3線20k至22k內車道或外車道辦理路面檢核作業",
+      "comment": "台3線20k至22k於115年12月14日至15日每日21時至翌日6時止，封閉內車道或外車道辦理路面檢核作業，12月14日21時至15日6時止，管制封閉台3線南下側20k至22k路段，屆時將提供南下一車道通行。12月15日21時至16日6時止，管制封閉台3線北上側20k至22k路段，屆時將提供北上一車道通行。 請用路人行經該路段車輛遵循標誌及交管人員指示減速慢行或提前改道行駛避開施工路段，並注意路況小心駕駛。",
       "severity": "CLOSURE",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -294,7 +308,7 @@
       "severity": "CONSTRUCTION",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -308,7 +322,7 @@
       "severity": "CLOSURE",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -322,21 +336,7 @@
       "severity": "CLOSURE",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
-      "sourceDetail": "公路局 168"
-    },
-    {
-      "uid": "THB-84511",
-      "roadName": "台61線",
-      "direction": "雙向",
-      "lat": 24.74147,
-      "lng": 120.89404,
-      "title": "台61線雙向85K+829至130K+956崎頂至房裡路段，於內外車道進行道路巡查及坑洞緊急修補作業。",
-      "comment": "台61線雙向85K+829至130K+956崎頂至房裡路段，自115年12月14日當日7時30分起至12時止，於內外車道進行道路巡查及坑洞緊急修補作業，採移動性施工，請注意路況並小心駕駛。",
-      "severity": "CONSTRUCTION",
-      "isActiveNow": false,
-      "scheduleNote": "即將施工 07:30",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -350,7 +350,7 @@
       "severity": "CONSTRUCTION",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     },
     {
@@ -364,49 +364,7 @@
       "severity": "CLOSURE",
       "isActiveNow": true,
       "scheduleNote": "",
-      "happenTime": "05:32",
-      "sourceDetail": "公路局 168"
-    },
-    {
-      "uid": "THB-77286",
-      "roadName": "台18線",
-      "direction": "雙向",
-      "lat": 23.42719,
-      "lng": 120.62643,
-      "title": "台18線雙向38K+560至38K+780彎道路坡改善作業",
-      "comment": "台18線雙向38K+560至38K+780施工，自115年8月10日起至115年12月15日止，每日7時至17時，單線雙向管制。",
-      "severity": "CLOSURE",
-      "isActiveNow": false,
-      "scheduleNote": "即將施工 07:00",
-      "happenTime": "05:32",
-      "sourceDetail": "公路局 168"
-    },
-    {
-      "uid": "THB-84510",
-      "roadName": "台72線",
-      "direction": "雙向",
-      "lat": 24.60622,
-      "lng": 120.79909,
-      "title": "台72線雙向2K+410至31K+042後龍至獅潭路段，於內外車道進行道路巡查及坑洞緊急修補作業。",
-      "comment": "台72線雙向2K+410至31K+042後龍至獅潭路段，自115年12月14日當日7時30分起至12時止，於內外車道進行道路巡查及坑洞緊急修補作業，採移動性施工，請注意路況並小心駕駛。",
-      "severity": "CONSTRUCTION",
-      "isActiveNow": false,
-      "scheduleNote": "即將施工 07:30",
-      "happenTime": "05:32",
-      "sourceDetail": "公路局 168"
-    },
-    {
-      "uid": "THB-81811",
-      "roadName": "台18線",
-      "direction": "雙向",
-      "lat": 23.44746,
-      "lng": 120.48795,
-      "title": "台18線雙向21K+200至27K+750路面刨除加封施工",
-      "comment": "台18線雙向21K+200至27K+750施工，自115年10月27日起至115年12月18日止(例假日不施工)，施工期間採單線雙向通行，分二階段進行(1)夜間施工：115年10月27日起至115年10月30日止，每日20時至隔日7時(2)日間施工：115年11月2日起至115年12月18日止，每日8時至19時。",
-      "severity": "CLOSURE",
-      "isActiveNow": true,
-      "scheduleNote": "",
-      "happenTime": "05:32",
+      "happenTime": "21:47",
       "sourceDetail": "公路局 168"
     }
   ]
