@@ -1,19 +1,19 @@
 # OpenStreetMap 測速點接近路段建檔報告
 
-- **建檔時間**: `2026/12/21 05:39`
-- **OSM 圖資時間戳**: `2026-12-20T21:36:37Z`
-- **測速圖資版本**: `2026.12.21.0536`
+- **建檔時間**: `2026/12/21 13:45`
+- **OSM 圖資時間戳**: `2026-12-21T05:43:32Z`
+- **測速圖資版本**: `2026.12.21.1339`
 - **總測速點數**: 1975
-- **成功貼點數**: 1790
-- **總產出接近路段數**: 2400
-- **未匹配點數**: 185
+- **成功貼點數**: 1788
+- **總產出接近路段數**: 2398
+- **未匹配點數**: 187
 
 ## 各類型貼點成功率
 
 | 類型 | 總數 | 成功數 | 成功率 |
 |---|---:|---:|---:|
-| `FIXED` | 1817 | 1712 | 94.2% |
-| `INTERVAL` | 67 | 52 | 77.6% |
+| `FIXED` | 1817 | 1711 | 94.2% |
+| `INTERVAL` | 67 | 51 | 76.1% |
 | `TECH` | 19 | 16 | 84.2% |
 | `HOTSPOT` | 72 | 10 | 13.9% |
 
@@ -45,6 +45,7 @@
 | `C-9d3cdf45` | `DIRECTION_AMBIGUOUS` | `FIXED` | 臺9線365.23K(體育中學前) |
 | `C-d67f0011` | `DIRECTION_AMBIGUOUS` | `FIXED` | 臺9線190.37K |
 | `C-78f259d2` | `NO_ROAD_WITHIN_40M` | `FIXED` | 台30線27.2K |
+| `C-b327c159` | `DIRECTION_AMBIGUOUS` | `INTERVAL` | 台62線快速道路1.7K至0.7K(瑪陵隧道東往西)區間測速 |
 | `C-a282da59` | `DIRECTION_AMBIGUOUS` | `FIXED` | 北寧路(海洋大學前) |
 | `C-ab8c556e` | `NO_ROAD_WITHIN_40M` | `FIXED` | 新台五路、福三街口(北向南) |
 | `C-6fad4bbf` | `CLASS_MISMATCH` | `FIXED` | 西岸高架橋南下0K+460處 |
@@ -125,6 +126,7 @@
 | `C-436bdf97` | `DIRECTION_AMBIGUOUS` | `FIXED` | 國道三號北向247.1公里 |
 | `C-1e07851d` | `DIRECTION_AMBIGUOUS` | `FIXED` | 國道三號南向81.5公里 |
 | `C-5c374086` | `DIRECTION_AMBIGUOUS` | `FIXED` | 國道三號南向39.3公里 |
+| `C-82a3e4f8` | `DIRECTION_AMBIGUOUS` | `FIXED` | 國道三號北向29.1公里 |
 | `C-d2e46d8a` | `DIRECTION_AMBIGUOUS` | `FIXED` | 國道三號南向24.6公里 |
 | `C-16868e04` | `DIRECTION_AMBIGUOUS` | `FIXED` | 國道四號西向23.3公里 |
 | `C-5128d61a` | `DIRECTION_AMBIGUOUS` | `FIXED` | 國道十號西向28.3公里 |
